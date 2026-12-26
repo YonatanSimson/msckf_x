@@ -33,25 +33,32 @@ import argparse
 import json
 import math
 import os
-import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-
 from msckf_gates import sequences
-from msckf_gates.common import GateReport, data_dir, fnum, gate_out, large_data_dir, read_csv, run, tool
+from msckf_gates.common import GateReport, data_dir, gate_out, large_data_dir, run
+from msckf_gates.comparison import (
+    TABLE_NOTE,
+    UZH_SUFFIX,
+    Comparison,
+    Reference,
+    Scores,
+    System,
+    ate_or_lost,
+    check_reproduction,
+    git_version,
+    record_scores,
+    score,
+)
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_baselines import euroc_dir
-from msckf_gates.stage3_real import MAX_ATE_FRACTION, on_disk, present
+from msckf_gates.stage3_real import on_disk, present
 from uzh_fpv_to_euroc import calibration_dir
 
-UZH_SUFFIX = "_snapdragon_with_gt"
 STATIC_START: dict[str, float] = {"config.vio_init_accel_average_s": 0.5}
-RELATIVE_TOLERANCE = 0.10
-ABSOLUTE_TOLERANCE_M = 0.01
 
 # Mono ATE RMSE (m, SE(3) alignment) from visloc's docs at commit 3adb70a9: EuRoC
 # "0.5 s mean", TUM-VI "Mono ATE", UZH-FPV static start with --static-hold.
@@ -84,31 +91,6 @@ class Recipe:
     gt_format: str
 
 
-@dataclass(frozen=True)
-class Scores:
-    se3_m: float
-    posyaw_m: float
-    length_m: float
-
-    @property
-    def lost(self) -> bool:
-        return math.isinf(ate_or_lost(self.posyaw_m, self.length_m))
-
-
-@dataclass(frozen=True)
-class Reference:
-    """Ground truth and the msckf_eval alignment a trajectory is scored with."""
-
-    gt: Path
-    gt_format: str
-    align: str
-
-
-def ate_or_lost(ate_m: float, length_m: float) -> float:
-    """The ATE, infinite when it is no longer a small part of the path."""
-    return ate_m if ate_m <= MAX_ATE_FRACTION * length_m else math.inf
-
-
 def visloc_dir() -> Path:
     return Path(os.environ.get("MSCKF_VISLOC", Path.home() / "work" / "visloc-rs"))
 
@@ -118,11 +100,6 @@ def visloc_demo() -> Path:
     if not demo.exists():
         raise SystemExit(f"{demo} not found; build it first (see {Path(__file__).name})")
     return demo
-
-
-def visloc_commit() -> str:
-    command = ["git", "-C", str(visloc_dir()), "describe", "--always", "--dirty"]
-    return subprocess.run(command, capture_output=True, text=True, check=False).stdout.strip() or "unknown"
 
 
 def recipe_of(seq: Sequence) -> Recipe:
@@ -160,16 +137,6 @@ def write_config(recipe: Recipe, path: Path) -> None:
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
-def evaluate(est: Path, ref: Reference, out: Path) -> dict[str, str]:
-    """The msckf_eval metrics of est."""
-    run([tool("msckf_eval"), "--gt", ref.gt, "--gt-format", ref.gt_format, "--est", est, "--align", ref.align,
-         "--out", out], log=out.parent / f"{out.name}.log")  # fmt: skip
-    metrics = read_csv(out / "metrics.csv")[0]
-    if metrics["error"]:
-        raise RuntimeError(f"msckf_eval: {metrics['error']}")
-    return metrics
-
-
 def run_visloc(seq: Sequence, out: Path, threads: int) -> None:
     if seq.name.startswith("uzh_"):
         convert_uzh(seq, out)
@@ -202,93 +169,25 @@ def run_and_score(seq: Sequence, out: Path, args: argparse.Namespace) -> Scores 
         if not (args.reuse and est.exists()):
             run_visloc(seq, out, args.threads)
         require_complete(d)
-        se3 = evaluate(est, Reference(recipe.gt, recipe.gt_format, "se3"), d / "eval_se3")
-        posyaw = evaluate(est, Reference(seq.gt, "euroc", "posyaw"), d / "eval")
+        return score(est, Reference(recipe.gt, recipe.gt_format, "se3"), seq.gt)
     except RuntimeError as e:
         return str(e)
-    return Scores(fnum(se3["ate_rmse_m"]), fnum(posyaw["ate_rmse_m"]), fnum(posyaw["length_m"]))
 
 
-def reproduced(ours: float, published: float) -> bool:
-    return abs(ours - published) <= max(ABSOLUTE_TOLERANCE_M, RELATIVE_TOLERANCE * published)
-
-
-def ate_of(metrics_csv: Path) -> float:
-    """Position + yaw ATE of another system's scored run: NaN when absent or failed, infinite when lost."""
-    if not metrics_csv.exists():
-        return math.nan
-    m = read_csv(metrics_csv)[0]
-    return math.nan if m["error"] else ate_or_lost(fnum(m["ate_rmse_m"]), fnum(m["length_m"]))
-
-
-def cell(ate: float) -> str:
-    if math.isinf(ate):
-        return "lost"
-    return "-" if math.isnan(ate) else f"{ate:.3f}"
-
-
-def comparison(seqs: list[Sequence], scores: dict[str, Scores], args: argparse.Namespace) -> list[list[float]]:
-    """Per sequence: visloc documented, visloc SE(3), then position + yaw of visloc, OpenVINS and msckf_x."""
+def comparison(seqs: list[Sequence], scores: dict[str, Scores], args: argparse.Namespace) -> Comparison:
+    others = [System("OpenVINS", args.baselines / "openvins"), System("msckf_x no FEJ", args.msckf, "_nofej")]
+    headers = ["visloc docs, SE(3)", "visloc here, SE(3)", "visloc, pos+yaw", *(f"{o.label}, pos+yaw" for o in others)]
     rows = []
     for s in seqs:
         v = scores.get(s.name)
-        rows.append([
-            PUBLISHED.get(s.name, math.nan),
-            v.se3_m if v else math.nan,
-            ate_or_lost(v.posyaw_m, v.length_m) if v else math.nan,
-            ate_of(args.baselines / "openvins" / s.name / "eval" / "metrics.csv"),
-            ate_of(args.msckf / f"{s.name}_nofej" / "eval" / "metrics.csv"),
-        ])  # fmt: skip
-    return rows
-
-
-def table(seqs: list[Sequence], rows: list[list[float]]) -> str:
-    lines = ["| Sequence | visloc docs, SE(3) | visloc here, SE(3) | visloc, pos+yaw | OpenVINS, pos+yaw "
-             "| msckf_x no FEJ, pos+yaw |", "| --- | ---: | ---: | ---: | ---: | ---: |"]  # fmt: skip
-    lines += [f"| {s.name.removesuffix(UZH_SUFFIX)} | " + " | ".join(map(cell, r)) + " |" for s, r in zip(seqs, rows)]
-    return "\n".join(lines) + "\n"
-
-
-def geometric_mean_ratio(rows: list[list[float]], numerator: int, denominator: int) -> tuple[float, int]:
-    """Geometric mean of one column over another, and the sequences both finished."""
-    pairs = [(r[numerator], r[denominator]) for r in rows]
-    logs = [math.log(a / b) for a, b in pairs if math.isfinite(a) and math.isfinite(b)]
-    return (float(np.exp(np.mean(logs))), len(logs)) if logs else (math.nan, 0)
-
-
-def record_scores(report: GateReport, scores: dict[str, Scores]) -> None:
-    for name, s in scores.items():
-        report.record(f"visloc {name}: ATE RMSE, SE(3)", s.se3_m, "lower", "m")
-        report.record(f"visloc {name}: ATE RMSE", s.posyaw_m, "lower", "m")
-        if s.lost:
-            report.note(f"visloc {name}: LOST, ATE {s.posyaw_m:.2f} m over {s.length_m:.0f} m")
-
-
-def check_reproduction(report: GateReport, scores: dict[str, Scores], only: str) -> None:
-    documented = {n: ate for n, ate in PUBLISHED.items() if only in n}
-    missing = [n for n in documented if n not in scores]
-    off = [n for n, ate in documented.items() if n in scores and not reproduced(scores[n].se3_m, ate)]
-    for n in missing:
-        report.note(f"not scored: {n}")
-    for n in off:
-        report.note(f"not reproduced: {n}, docs {documented[n]:.3f} m, here {scores[n].se3_m:.3f} m")
-    report.check("visloc runs scored", len(scores), ">=", 1)
-    report.check("documented sequences not scored", len(missing), "<=", 0)
-    report.check("documented ATEs not reproduced", len(off), "<=", 0)
+        ours = [v.se3_m, ate_or_lost(v.posyaw_m, v.length_m)] if v else [math.nan, math.nan]
+        rows.append([PUBLISHED.get(s.name, math.nan), *ours, *(o.ate(s) for o in others)])
+    return Comparison(seqs, headers, rows)
 
 
 def note_sources(report: GateReport, args: argparse.Namespace) -> None:
-    report.note("visloc: " + ("trajectories reused" if args.reuse else f"commit {visloc_commit()}"))
+    report.note("visloc: " + ("trajectories reused" if args.reuse else f"commit {git_version(visloc_dir())}"))
     report.note(f"OpenVINS from {args.baselines / 'openvins'}, msckf_x from {args.msckf}")
-
-
-def note_ratios(report: GateReport, seqs: list[Sequence], rows: list[list[float]]) -> None:
-    for prefix in ("euroc_", "tumvi_", "uzh_", ""):
-        subset = [r for s, r in zip(seqs, rows) if s.name.startswith(prefix)]
-        for label, a, b in (("visloc / OpenVINS", 2, 3), ("msckf_x / visloc", 4, 2), ("msckf_x / OpenVINS", 4, 3)):
-            ratio, n = geometric_mean_ratio(subset, a, b)
-            if n:
-                report.note(f"{prefix.rstrip('_') or 'all'}: {label} ATE {ratio:.2f}x, geometric mean of {n}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -330,16 +229,15 @@ def main() -> int:
     for name, error in failures.items():
         report.note(f"visloc {name}: FAILED ({error})")
     report.check("visloc runs failed", len(failures), "<=", 0)
-    check_reproduction(report, scores, args.only)
-    record_scores(report, scores)
-    rows = comparison(seqs, scores, args)
-    note_ratios(report, seqs, rows)
+    check_reproduction(report, scores, {n: ate for n, ate in PUBLISHED.items() if args.only in n})
+    record_scores(report, "visloc", scores)
+    compared = comparison(seqs, scores, args)
+    compared.note_ratios(
+        report, [("visloc / OpenVINS", 2, 3), ("msckf_x / visloc", 4, 2), ("msckf_x / OpenVINS", 4, 3)]
+    )
     status = report.finish(out)
     with (out / "report.md").open("a") as f:
-        f.write(
-            "\nATE RMSE in m; 'lost': over a tenth of the path, left out of the ratios; -: not run or failed.\n\n"
-            + table(seqs, rows)
-        )
+        f.write(f"\n{TABLE_NOTE}\n\n{compared.table()}")
     return status
 
 

@@ -71,6 +71,8 @@ Baselines: OpenVINS and sqrtVINS run as unmodified binaries (`scripts/baselines/
 
 visloc-rs (MIT / Apache-2.0, a Basalt port) runs from a clone in `~/work/visloc-rs` (`$MSCKF_VISLOC`), benchmark `stage3_visloc`: its documented mono recipes on EuRoC, TUM-VI and UZH-FPV, scored against its published ATEs and against ours. Build it with Rust: `cargo build --locked --profile release-rt --example basalt_euroc_vio_demo`.
 
+OpenVIO (MIT, a mono MSCKF with SLAM landmarks) runs from a clone in `~/work/openvio` (`$MSCKF_OPENVIO`), benchmark `stage3_openvio`: EuRoC and TUM-VI with its own configs against the ATEs of its paper, UZH-FPV with a derived config, next to the other systems. Build it with `cmake -S . -B build -DTBB_FOUND=FALSE -DSUITESPARSE=OFF && cmake --build build -j8`.
+
 ## References
 
 - Mourikis & Roumeliotis, ICRA 2007 (MSCKF)
