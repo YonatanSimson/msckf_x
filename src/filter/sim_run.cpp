@@ -77,14 +77,13 @@ std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraMo
     const FrameResult r = filter.addImage(frame.t_cam, obs);
 
     const FilterState& s = filter.state();
-    const Clone& c = s.clones().back();
     const double t_true = frame.t_cam + sc.time_offset;
     const NavState truth = sim.trueState(t_true);
     SimEpoch e;
     e.t = frame.t_cam;
-    e.T_est = Sophus::SE3d(c.R_GI, c.p_GI);
+    e.T_est = r.T_GI;
     e.T_true = Sophus::SE3d(truth.R_GI, truth.p_GI);
-    e.cov_pose = s.P.block<6, 6>(s.cloneIndex(s.clones().size() - 1), s.cloneIndex(s.clones().size() - 1));
+    e.cov_pose = r.cov_pose;
     e.v_est = s.nav.v_GI;
     e.v_true = truth.v_GI;
     e.cov_v = s.P.block<3, 3>(kV, kV);

@@ -24,7 +24,9 @@ Each stage must pass a metric gate, on simulation and on real data, before the n
 **Stage 3, current results (simulation, 50 runs × 60 s, 1 px noise):**
 - **Handheld motion:** consistent, with orientation / position NEES inside the χ² band in 97 / 100 % of epochs. Final error is 4.9 cm, at 3.3 ms per image.
 - **Fast rotation:** calibration converges (0.5 mm, 0.007°, 0.014 ms), but position is inconsistent.
-- **Open question:** FEJ raises position NEES where the no-FEJ filter doesn't, which is the opposite of what the theory predicts. The next step is the observability check (numerical rank and ‖O·N‖ with FEJ on and off).
+- **FEJ:** the observability check passes (4 unobservable directions). FEJ still raises position NEES on fast rotation: it freezes the errors of the first seconds into the clones.
+
+**Real data (EuRoC, 11 sequences, mono):** no divergence, ATE 1.35x OpenVINS's published numbers (geometric mean) with the zero-velocity update, starting from ground-truth biases; 1.62x from zero biases. UZH-FPV still diverges on 9 of 16 sequences (short feature tracks).
 
 ## What's in it
 

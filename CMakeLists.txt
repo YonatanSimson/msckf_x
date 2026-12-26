@@ -33,6 +33,7 @@ add_library(msckf
   src/filter/propagator.cpp
   src/filter/feature_update.cpp
   src/filter/msckf.cpp
+  src/filter/zero_velocity.cpp
   src/filter/sim_run.cpp
   src/filter/observability.cpp
   src/imu/preintegration.cpp
@@ -40,6 +41,7 @@ add_library(msckf
   src/init/featureless_init.cpp
   src/init/init_refinement.cpp
   src/init/dynamic_init.cpp
+  src/init/ground_truth_init.cpp
   src/init/static_init.cpp
   src/io/euroc.cpp
   src/sim/lissajous.cpp

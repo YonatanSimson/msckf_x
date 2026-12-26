@@ -83,13 +83,18 @@ def run_cmd(v: Variant, args: argparse.Namespace, d: Path) -> list:
     return cmd + (["--clones", args.clones] if args.clones is not None else [])
 
 
+def score_trajectory(seq: Sequence, d: Path) -> None:
+    """Scores d/est.txt against the sequence's ground truth into d/eval (tools/msckf_eval)."""
+    run([tool("msckf_eval"), "--gt", seq.gt, "--gt-format", "euroc", "--est", d / "est.txt", "--name", seq.name,
+         "--out", d / "eval"], log=d.parent / f"{d.name}_eval.log")  # fmt: skip
+
+
 def run_and_score(v: Variant, args: argparse.Namespace, out: Path) -> str:
     """Runs the filter and msckf_eval; returns the failure, empty on success."""
     d = out_dir(out, v)
     try:
         run(run_cmd(v, args, d), log=d.parent / f"{d.name}.log")
-        run([tool("msckf_eval"), "--gt", v[0].gt, "--gt-format", "euroc", "--est", d / "est.txt", "--name",
-             v[0].name, "--out", d / "eval"], log=d.parent / f"{d.name}_eval.log")  # fmt: skip
+        score_trajectory(v[0], d)
     except RuntimeError as e:
         return str(e)
     return ""

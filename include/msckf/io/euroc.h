@@ -3,6 +3,7 @@
 #include "msckf/imu/imu_types.h"
 
 #include <Eigen/Core>
+#include <sophus/so3.hpp>
 
 #include <string>
 #include <vector>
@@ -16,12 +17,14 @@ std::vector<ImuSample> readEurocImu(const std::string& path);
 /// One row of EuRoC's state ground truth (state_groundtruth_estimate0/data.csv).
 struct EurocState {
   double t = 0.0;                      ///< s
+  Sophus::SO3d R_GI;                   ///< IMU to world
+  Eigen::Vector3d p = Eigen::Vector3d::Zero();   ///< world position
   Eigen::Vector3d v = Eigen::Vector3d::Zero();   ///< world velocity
   Eigen::Vector3d bg = Eigen::Vector3d::Zero();  ///< gyro bias
   Eigen::Vector3d ba = Eigen::Vector3d::Zero();  ///< accelerometer bias
 };
 
-/// EuRoC state ground truth: columns 8-10 velocity, 11-13 b_w, 14-16 b_a.
+/// EuRoC state ground truth: columns 1-3 position, 4-7 quaternion (w x y z), 8-10 velocity, 11-13 b_w, 14-16 b_a.
 /// Empty for pose-only files (TUM-VI, LaMAria, KITTI conversions).
 /// @throws std::runtime_error if the file cannot be opened.
 std::vector<EurocState> readEurocStates(const std::string& path);

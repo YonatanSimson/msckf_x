@@ -74,6 +74,16 @@ ProjectedResidual projectOutFeature(FeatureJacobian fj) {
   return {fj.H_x.bottomRows(rows), fj.r.tail(rows)};
 }
 
+void kalmanUpdate(FilterState& s, const Eigen::MatrixXd& H, const Eigen::VectorXd& r, double variance) {
+  const Eigen::MatrixXd PHt = s.P * H.transpose();
+  const Eigen::MatrixXd S = H * PHt + variance * Eigen::MatrixXd::Identity(H.rows(), H.rows());
+  const Eigen::MatrixXd K = S.ldlt().solve(PHt.transpose()).transpose();
+  const Eigen::MatrixXd IKH = Eigen::MatrixXd::Identity(s.dim(), s.dim()) - K * H;
+  s.P = IKH * s.P * IKH.transpose() + variance * K * K.transpose();
+  s.symmetrize();
+  s.inject(K * r);
+}
+
 UpdateStats featureUpdate(FilterState& s, const CameraModel& camera, const std::vector<FeatureTrack>& tracks,
                           const UpdateOptions& options) {
   UpdateStats stats;
@@ -175,13 +185,7 @@ UpdateStats featureUpdate(FilterState& s, const CameraModel& camera, const std::
     r = Qtr.head(n);
   }
 
-  const Eigen::MatrixXd PHt = s.P * H.transpose();
-  const Eigen::MatrixXd S = H * PHt + sigma2 * Eigen::MatrixXd::Identity(H.rows(), H.rows());
-  const Eigen::MatrixXd K = S.ldlt().solve(PHt.transpose()).transpose();
-  const Eigen::MatrixXd IKH = Eigen::MatrixXd::Identity(s.dim(), s.dim()) - K * H;
-  s.P = IKH * s.P * IKH.transpose() + sigma2 * K * K.transpose();
-  s.symmetrize();
-  s.inject(K * r);
+  kalmanUpdate(s, H, r, sigma2);
   return stats;
 }
 

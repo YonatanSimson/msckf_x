@@ -30,11 +30,13 @@ gate-stage1b-dynamic-init = "msckf_gates.stage1b_dynamic_init:main"
 gate-stage3-sim = "msckf_gates.stage3_sim:main"
 gate-stage3-observability = "msckf_gates.stage3_observability:main"
 gate-stage3-real = "msckf_gates.stage3_real:main"
+gate-stage3-init-study = "msckf_gates.stage3_init_study:main"
 gate-stage3-baselines = "msckf_gates.stage3_baselines:main"
 tracker-sweep = "tracker_sweep:main"
 tracker-compare = "tracker_compare:main"
 benchmark-compare = "benchmark_compare:main"
 play-tracks = "play_tracks:main"
+drift-timeline = "drift_timeline:main"
 play-sim = "play_sim:main"
 tune-init-noise = "tune_init_noise:main"
 kitti-raw-to-euroc = "kitti_raw_to_euroc:main"
@@ -45,7 +47,7 @@ aria-fisheye-fixture = "aria_fisheye_fixture:main"
 euroc-to-rosbag = "euroc_to_rosbag:main"
 
 [tool.setuptools]
-py-modules = ["viz", "play_euroc", "tracker_sweep", "tracker_compare", "benchmark_compare", "play_tracks", "play_sim", "basalt_flow_check", "tune_init_noise", "kitti_raw_to_euroc", "euroc_layout", "lamaria_to_euroc", "lamaria_fisheye_to_euroc", "uzh_fpv_to_euroc", "aria_fisheye_fixture", "euroc_to_rosbag"]
+py-modules = ["viz", "play_euroc", "tracker_sweep", "tracker_compare", "benchmark_compare", "play_tracks", "play_sim", "basalt_flow_check", "tune_init_noise", "kitti_raw_to_euroc", "euroc_layout", "lamaria_to_euroc", "lamaria_fisheye_to_euroc", "uzh_fpv_to_euroc", "aria_fisheye_fixture", "euroc_to_rosbag", "drift_timeline"]
 packages = ["msckf_gates"]
 
 [tool.black]

@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace msckf {
@@ -144,5 +145,12 @@ DynamicInitResult initializeDynamic(const std::vector<ImuSample>& imu, const std
                                     double t_start, const Sophus::SE3d& T_IC, const Eigen::Vector3d& gyro_bias,
                                     const Eigen::Vector3d& acc_bias, const ImuNoise& noise,
                                     const DynamicInitConfig& config = {});
+
+/// Bearings of the features seen in two frames: (in the first, in the second).
+using BearingPairs = std::vector<std::pair<Eigen::Vector3d, Eigen::Vector3d>>;
+BearingPairs commonBearings(const InitFrame& a, const InitFrame& b);
+
+/// Angle (rad) between the paired bearings at the given quantile (0..1); < 0 without pairs.
+double disparityQuantile(const BearingPairs& pairs, double q);
 
 }  // namespace msckf

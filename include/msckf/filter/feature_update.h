@@ -86,6 +86,10 @@ struct ProjectedResidual {
 };
 ProjectedResidual projectOutFeature(FeatureJacobian fj);
 
+/// Joseph-form Kalman update of the state with residual r = H * error + noise,
+/// the noise white with the given variance per row.
+void kalmanUpdate(FilterState& s, const Eigen::MatrixXd& H, const Eigen::VectorXd& r, double variance);
+
 // MSCKF update with the given tracks (plan, Stage 3 "Feature update"): per
 // feature, triangulate from the current clone estimates, linearize, project
 // onto the left nullspace of H_f (projectOutFeature), chi-square gate with

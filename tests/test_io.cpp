@@ -5,6 +5,7 @@
 
 #include "msckf/io/euroc.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -38,14 +39,16 @@ TEST(Io, ReadTracksThrowsOnMissingFile) {
   EXPECT_THROW(readTracks("/nonexistent/tracks.csv"), std::runtime_error);
 }
 
-TEST(Io, ReadEurocStatesReadsVelocityAndBiases) {
+TEST(Io, ReadEurocStatesReadsEveryColumn) {
   const std::string header = "#timestamp,p_x,p_y,p_z,q_w,q_x,q_y,q_z,v_x,v_y,v_z,bw_x,bw_y,bw_z,ba_x,ba_y,ba_z\n";
-  const std::string path = writeFile("state.csv", header + "1500000000,0,0,0,1,0,0,0,1,2,3,0.1,0.2,0.3,-1,-2,-3\n");
+  const std::string path = writeFile("state.csv", header + "1500000000,7,8,9,0,0,0,1,1,2,3,0.1,0.2,0.3,-1,-2,-3\n");
 
   const std::vector<EurocState> states = readEurocStates(path);
 
   ASSERT_EQ(states.size(), 1u);
   EXPECT_DOUBLE_EQ(states[0].t, 1.5);
+  EXPECT_EQ(states[0].p, Eigen::Vector3d(7, 8, 9));
+  EXPECT_NEAR((states[0].R_GI.inverse() * Sophus::SO3d::rotZ(M_PI)).log().norm(), 0.0, 1e-12);
   EXPECT_EQ(states[0].v, Eigen::Vector3d(1, 2, 3));
   EXPECT_EQ(states[0].bg, Eigen::Vector3d(0.1, 0.2, 0.3));
   EXPECT_EQ(states[0].ba, Eigen::Vector3d(-1, -2, -3));

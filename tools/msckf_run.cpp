@@ -1,7 +1,8 @@
 // MSCKF on a recorded sequence (plan, Stage 3: "MSCKF on real data").
 //
 //   msckf_run --euroc DIR --tracks tracks.csv --out DIR [--cam cam0] [--camchain YAML] [--imu-yaml YAML]
-//             [--gt CSV --bias zero|gt] [--imu-noise-scale K] [--pixel-sigma PX] [--clones N] [--no-fej]
+//             [--gt CSV --bias zero|gt --init estimate|gt] [--imu-noise-scale K] [--pixel-sigma PX]
+//             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
 //
 // Sequences in EuRoC layout (EuRoC, TUM-VI, LaMAria and KITTI conversions)
 // with the front end's tracks (tracker_eval tracks). Initializes with the
@@ -10,25 +11,33 @@
 //
 // Biases: zero, or with --bias gt EuRoC's ground-truth biases at the start
 // (the initializer's "prior calibration"; the filter estimates them after).
+// With --init gt (diagnosis) the filter starts at EuRoC's ground-truth state
+// nearest after the time the initialization reached; run.csv then still has the
+// initialization's own errors. --filter-* give the filter its own noise; the
+// default is the initialization's.
 // The extrinsic and time offset start at the calibration (Kalibr's timeshift_cam_imu,
 // when the camchain or sensor.yaml has it) and are estimated.
 //
 // Output in --out:
 //   est.txt     IMU pose per image (TUM format, IMU clock), for msckf_eval
-//   frames.csv  per image: features, used, rejections, rows, NIS, time
-//   run.csv     initialization time and kind, images processed, divergence
+//   frames.csv  per image: features, used, rejections, rows, NIS, time, whether the zero-velocity update handled it
+//   run.csv     initialization time and kind, images processed, divergence, and with
+//               EuRoC's state ground truth the initialization's errors against it
 
 #include "msckf/calib/kalibr_io.h"
 #include "msckf/eval/trajectory.h"
 #include "msckf/filter/msckf.h"
 #include "msckf/init/dynamic_init.h"
+#include "msckf/init/ground_truth_init.h"
 #include "msckf/io/euroc.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -37,10 +46,11 @@ using namespace msckf;
 namespace {
 
 struct Args {
-  std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt, bias = "zero", out = "msckf_run_out";
+  std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt, bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
+  std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
   int clones = filter::MsckfOptions{}.max_clones;
-  bool fej = true;
+  bool fej = true, zupt = true;
 };
 
 struct Sequence {
@@ -48,7 +58,7 @@ struct Sequence {
   std::vector<ImuSample> imu;
   std::vector<io::TrackedFrame> frames;
   ImuNoise noise;
-  std::vector<io::EurocState> bias_truth;  // --bias gt: EuRoC's state ground truth, else empty
+  std::vector<io::EurocState> truth;  // EuRoC's state ground truth; empty for pose-only files or without --gt
 };
 
 struct Initialization {
@@ -66,11 +76,14 @@ ImuNoise loadImuNoise(const Args& a) {
               << "         densities. Wrong for any other IMU; pass its Kalibr yaml.\n"
               << "****************************************************************\n\n";
   }
-  ImuNoise noise = a.imu_yaml.empty() ? ImuNoise{} : calib::loadKalibrImu(a.imu_yaml);
-  noise.gyro_noise *= a.imu_noise_scale;
-  noise.acc_noise *= a.imu_noise_scale;
-  noise.gyro_bias_walk *= a.imu_noise_scale;
-  noise.acc_bias_walk *= a.imu_noise_scale;
+  return a.imu_yaml.empty() ? ImuNoise{} : calib::loadKalibrImu(a.imu_yaml);
+}
+
+ImuNoise scaled(ImuNoise noise, double scale) {
+  noise.gyro_noise *= scale;
+  noise.acc_noise *= scale;
+  noise.gyro_bias_walk *= scale;
+  noise.acc_bias_walk *= scale;
   return noise;
 }
 
@@ -84,8 +97,11 @@ Sequence loadSequence(const Args& a) {
   for (io::TrackedFrame& f : s.frames) f.t += s.camera.timeshift_cam_imu;
   if (s.frames.empty() || s.imu.empty()) throw std::runtime_error("no images or no IMU samples");
   if (a.bias != "zero" && a.bias != "gt") throw std::invalid_argument("--bias " + a.bias);
-  if (a.bias == "gt") s.bias_truth = io::readEurocStates(a.gt);
-  if (a.bias == "gt" && s.bias_truth.empty()) throw std::runtime_error("--bias gt needs EuRoC's state ground truth");
+  if (a.init != "estimate" && a.init != "gt") throw std::invalid_argument("--init " + a.init);
+  if (!a.gt.empty()) s.truth = io::readEurocStates(a.gt);
+  if ((a.bias == "gt" || a.init == "gt") && s.truth.empty()) {
+    throw std::runtime_error("--bias gt and --init gt need EuRoC's state ground truth");
+  }
   s.noise = loadImuNoise(a);
   return s;
 }
@@ -104,13 +120,10 @@ std::vector<InitFrame> initFrames(const Sequence& s) {
 }
 
 // Ground-truth biases at t (--bias gt), else zero.
-std::pair<Eigen::Vector3d, Eigen::Vector3d> priorBiases(const Sequence& s, double t) {
-  const std::vector<io::EurocState>& states = s.bias_truth;
-  if (states.empty()) return {Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
-  const auto it = std::lower_bound(states.begin(), states.end(), t,
-                                   [](const io::EurocState& x, double v) { return x.t < v; });
-  const io::EurocState& st = it == states.end() ? states.back() : *it;
-  return {st.bg, st.ba};
+std::pair<Eigen::Vector3d, Eigen::Vector3d> priorBiases(const Sequence& s, const Args& a, double t) {
+  if (a.bias == "zero") return {Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
+  const io::EurocState& truth = groundTruthAtOrAfter(s.truth, t);
+  return {truth.bg, truth.ba};
 }
 
 std::string initKind(const DynamicInitResult& r) {
@@ -126,8 +139,9 @@ Initialization initialize(const Sequence& s, const Args& a) {
   cfg.refinement.bearing_sigma = a.pixel_sigma / pixels_per_radian;
   const double t_end = std::min(frames.back().t, s.imu.back().t) - cfg.max_window;
   for (double t0 = std::max(frames.front().t, s.imu.front().t) + 0.5; t0 < t_end; t0 += kRetryStep) {
-    const auto [bg, ba] = priorBiases(s, t0);
-    const DynamicInitResult r = initializeDynamic(s.imu, frames, t0, s.camera.T_IC, bg, ba, s.noise, cfg);
+    const auto [bg, ba] = priorBiases(s, a, t0);
+    const DynamicInitResult r = initializeDynamic(s.imu, frames, t0, s.camera.T_IC, bg, ba,
+                                                  scaled(s.noise, a.imu_noise_scale), cfg);
     if (r.ok) return {r.refinement.state, initKind(r)};
   }
   throw std::runtime_error("initialization failed on the whole sequence");
@@ -135,10 +149,11 @@ Initialization initialize(const Sequence& s, const Args& a) {
 
 filter::MsckfOptions filterOptions(const Sequence& s, const Args& a) {
   filter::MsckfOptions options;
-  options.noise = s.noise;
+  options.noise = scaled(s.noise, a.filter_imu_noise_scale.value_or(a.imu_noise_scale));
   options.max_clones = a.clones;
   options.state.fej = a.fej;
-  options.update.pixel_noise = a.pixel_sigma;
+  options.zero_velocity.enabled = a.zupt;
+  options.update.pixel_noise = a.filter_pixel_sigma.value_or(a.pixel_sigma);
   return options;
 }
 
@@ -152,7 +167,8 @@ Eigen::Matrix<double, 7, 7> calibrationCovariance() {
 void writeFrame(std::ostream& csv, double t, const filter::FrameResult& r) {
   const filter::UpdateStats& u = r.update;
   csv << t << ',' << u.features << ',' << u.used << ',' << u.rejected_triangulation << ',' << u.rejected_chi2 << ','
-      << u.rows << ',' << u.nis << ',' << r.time_ms << '\n';
+      << u.rows << ',' << u.nis << ',' << r.time_ms << ','
+      << r.zero_velocity << '\n';
 }
 
 bool diverged(const filter::FilterState& s) {
@@ -166,7 +182,7 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
   filter::Msckf msckf(s.camera.model, init.state, T_IC.so3(), T_IC.translation(), 0.0, calibrationCovariance(),
                       filterOptions(s, a));
   std::ofstream csv(fs::path(a.out) / "frames.csv");
-  csv << "t,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms\n" << std::setprecision(15);
+  csv << "t,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms,zero_velocity\n" << std::setprecision(15);
   eval::Trajectory est;
   size_t imu_i = 0;
   int images = 0;
@@ -179,14 +195,27 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
     if (s.imu.back().t < t_img) break;
     std::vector<filter::FeatureObservation> obs;
     for (const auto& [id, uv] : tf.uv) obs.push_back({id, uv});
-    writeFrame(csv, tf.t, msckf.addImage(tf.t, obs));
+    const filter::FrameResult result = msckf.addImage(tf.t, obs);
+    writeFrame(csv, tf.t, result);
     ++images;
-    const filter::Clone& c = msckf.state().clones().back();
     if ((div = diverged(msckf.state()))) break;
-    est.push_back({tf.t + msckf.state().t_d, Sophus::SE3d(c.R_GI, c.p_GI)});
+    est.push_back({tf.t + msckf.state().t_d, result.T_GI});
   }
   eval::writeTum((fs::path(a.out) / "est.txt").string(), est);
   return {images, div};
+}
+
+constexpr const char* kInitErrorColumns =
+    ",init_gt_gap_s,init_tilt_err_deg,init_vel_err_mps,init_bg_err_rps,init_ba_err_mps2,"
+    "init_tilt_sigma_deg,init_vel_sigma_mps";
+
+// The initialization's errors, its own sigmas, and the gap to the ground-truth state compared with.
+void writeInitError(std::ostream& csv, const ImuInitState& estimate, const io::EurocState& truth) {
+  const InitStateError e = initStateError(estimate, truth);
+  const double tilt_sigma = std::sqrt(estimate.P.diagonal().segment<3>(imu_err::kTheta).sum()) * 180.0 / M_PI;
+  const double velocity_sigma = std::sqrt(estimate.P.diagonal().segment<3>(imu_err::kV).sum());
+  csv << ',' << truth.t - estimate.t << ',' << e.tilt_deg << ',' << e.velocity_mps << ',' << e.gyro_bias_rps << ','
+      << e.acc_bias_mps2 << ',' << tilt_sigma << ',' << velocity_sigma;
 }
 
 int run(const Args& a) {
@@ -194,11 +223,17 @@ int run(const Args& a) {
   fs::create_directories(a.out);
   const Sequence s = loadSequence(a);
   const Initialization init = initialize(s, a);
-  const auto [images, div] = runFilter(s, init, a);
-  std::ofstream(fs::path(a.out) / "run.csv") << "t_init,init,images,diverged\n"
-                                              << std::setprecision(15) << init.state.t << ',' << init.kind << ','
-                                              << images << ',' << div << '\n';
-  std::cout << "initialized at " << init.state.t << " s (" << init.kind << "); " << images << " images"
+  const std::optional<io::EurocState> truth =
+      s.truth.empty() ? std::nullopt : std::optional(groundTruthAtOrAfter(s.truth, init.state.t));
+  const Initialization start =
+      a.init == "gt" ? Initialization{groundTruthInit(*truth), "gt"} : init;
+  const auto [images, div] = runFilter(s, start, a);
+  std::ofstream csv(fs::path(a.out) / "run.csv");
+  csv << "t_init,init,images,diverged" << (truth ? kInitErrorColumns : "") << '\n'
+      << std::setprecision(15) << start.state.t << ',' << start.kind << ',' << images << ',' << div;
+  if (truth) writeInitError(csv, init.state, *truth);
+  csv << '\n';
+  std::cout << "initialized at " << start.state.t << " s (" << start.kind << "); " << images << " images"
             << (div ? ", DIVERGED" : "") << "\n";
   return 0;
 }
@@ -218,10 +253,14 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--imu-yaml") a.imu_yaml = next();
     else if (arg == "--gt") a.gt = next();
     else if (arg == "--bias") a.bias = next();
+    else if (arg == "--init") a.init = next();
     else if (arg == "--imu-noise-scale") a.imu_noise_scale = std::stod(next());
     else if (arg == "--pixel-sigma") a.pixel_sigma = std::stod(next());
+    else if (arg == "--filter-imu-noise-scale") a.filter_imu_noise_scale = std::stod(next());
+    else if (arg == "--filter-pixel-sigma") a.filter_pixel_sigma = std::stod(next());
     else if (arg == "--clones") a.clones = std::stoi(next());
     else if (arg == "--no-fej") a.fej = false;
+    else if (arg == "--no-zupt") a.zupt = false;
     else if (arg == "--out") a.out = next();
     else throw std::invalid_argument("unknown option " + arg);
   }

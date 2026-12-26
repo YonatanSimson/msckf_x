@@ -1,0 +1,70 @@
+#pragma once
+
+#include "msckf/filter/filter_state.h"
+#include "msckf/init/dynamic_init.h"
+#include "msckf/init/static_init.h"
+
+#include <deque>
+#include <optional>
+#include <vector>
+
+namespace msckf::filter {
+
+/// Zero-velocity update (plan, Stage 3 "Zero-velocity update").
+struct ZeroVelocityOptions {
+  bool enabled = true;
+  double window = 1.0;            ///< s, over which nothing may move
+  double max_disparity_px = 1.0;  ///< from the stop's first image and from every one of the window
+  double disparity_quantile = DynamicInitConfig{}.still_disparity_quantile;
+  /// Share of the newest image's features that every image of the window must have: a few tracks stuck on the
+  /// lens or on a repeating pattern are no evidence of a stop.
+  double min_common_fraction = 0.5;
+  /// m/s^2. Loose, unlike the static initialization's 0.1: a drone's idling motors reach 1.4 on EuRoC while
+  /// the images stand still.
+  double max_acc_std = 2.0;
+  double velocity_sigma = 0.01;     ///< m/s, per axis: residual motion while the test calls it still
+  /// m/s: a faster state refuses the update and propagates. A fixed bound, not a chi-square gate: a filter
+  /// overconfident in a slightly wrong velocity would refuse every update of a stop, and never recover.
+  double max_speed = 0.5;
+};
+
+/// Decides whether the device stands still, from the images and IMU samples of the last window.
+class StationarityDetector {
+ public:
+  /// @param pixels_per_radian the camera's focal length, to express bearing angles as disparity.
+  StationarityDetector(const ZeroVelocityOptions& options, double pixels_per_radian);
+
+  /// Adds the newest image (IMU clock) and forgets those older than the window needs.
+  void addFrame(InitFrame frame);
+  /// Whether the device stood still over the window that ends at the newest image.
+  /// False while the images do not cover the window, and as soon as the newest
+  /// readings depart from the window's.
+  bool isStationary(const std::vector<ImuSample>& imu, const Eigen::Vector3d& acc_bias) const;
+  /// Window length, s: how far back isStationary needs IMU samples.
+  double window() const { return options_.window; }
+
+ private:
+  bool imagesStill() const;
+  bool enoughInCommon(const BearingPairs& common) const;
+  bool nothingMovedSince(const InitFrame& frame) const;
+
+  ZeroVelocityOptions options_;
+  double pixels_per_radian_;
+  std::deque<InitFrame> frames_;
+  std::optional<InitFrame> stop_start_;  // first image of the current stop: bounds slow creep
+  bool images_still_ = false;
+};
+
+/// Moves the state to time t as standing still: the pose is held, the biases
+/// walk, and R_GI^T v = 0, the mean gyro reading (= b_g) and the mean specific force
+/// (= -R_GI^T g + b_a) are measurements. The IMU is not also integrated, so it
+/// is not counted twice; their noise is the spread measured in the interval when
+/// vibration makes it larger than the sensor's. No clone is added, which keeps the window's baseline
+/// from before the stop. With FEJ the linearization point (nav_fej) stays the
+/// one from before the stop, so the transition is the identity.
+/// @return false, with the state unchanged, if there is no IMU sample in
+/// (s.t, t] or the state moves faster than max_speed.
+bool zeroVelocityUpdate(FilterState& s, const std::vector<ImuSample>& imu, double t, const ImuNoise& noise,
+                        const ZeroVelocityOptions& options);
+
+}  // namespace msckf::filter

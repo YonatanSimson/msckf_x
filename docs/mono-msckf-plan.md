@@ -31,7 +31,15 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 | 2026-10-18 | 3 | Review fixes: IMU feeding for slow IMUs, per-run failures in `stage3_real`, FEJ and no-FEJ both reported (no-FEJ 3–5× better on EuRoC); OpenVINS docs comparison | c40dd0e |
 | 2026-10-19 | 3 | FEJ audit (equations and code, read-only): FEJ correct; its cost is the initialization transient frozen into the first clones (Stage 3 "FEJ audit"). Plan moved to `docs/`, equations document corrected (Section 7.9 added). Decision: FEJ off for the first test sweep | — |
 
-### Handover (2026-10-19)
+### Handover (2026-12-26)
+
+**Session 2026-12-26: the zero-velocity update was the main EuRoC gap.** Details and numbers: Stage 3 "Zero-velocity update: results". EuRoC went from 3.5x to 1.35x OpenVINS's published ATE, with no divergence, and FEJ no longer costs accuracy there. This supersedes, below: "V1_02 fails in the front end" (it was the stop at its start), "FEJ hurts on real data", and the 2026-10-19 sweep table. Next, in order:
+1. Initialization from zero biases: velocity sigma about 5x too small on MH_04 and V1_02. This is what still hurts FEJ.
+2. UZH-FPV tracking (gyro-aided prediction). Results there flip between about 1 m and 1000 m on small filter changes.
+3. The simulated cart still diverges, and the zero-velocity update does not fix it.
+4. Decide whether FEJ goes back on by default.
+
+#### Previous handover (2026-10-19)
 
 Read this, then the Stage 3 section, before continuing. The latest commit is 20ab076; the staged changes (2026-10-19, below) add the Fisheye624 camera model, the full real-data coverage and the baselines.
 
@@ -113,7 +121,7 @@ The gate FAILs on 15 divergences (14 plus outdoor_45_1 at 13.2 m, 10 % of its 13
 0. ~~**FEJ hurts on real data**~~ diagnosed 2026-10-19 (Stage 3 "FEJ audit"): the FEJ equations and their wiring are correct; the penalty (fast rotation position NEES 6.5 vs 4.0, cart divergence, EuRoC 3–5× ATE) is created in the first ~5 s of each run while the initial errors are being corrected, frozen into the clones of that period, and kept because global position is unobservable. The mixed linearization point (feature from current clones, poses frozen) is not the cause. **Decision (user, 2026-10-19): FEJ stays implemented but off for the first test sweep.** Later fix, when long GNSS-denied runs need yaw consistency: a per-clone warm-up gate (freeze only clones created after the bias, extrinsic and t_d covariances have converged), or the right-invariant error (item 3). Watch heading error against 3σ on long runs without FEJ.
 1. ~~**FEJ observability check**~~ done 2026-10-17 (gate `stage3_observability`, PASS): FEJ keeps exactly the 4 unobservable directions in every scenario, so the higher position NEES with FEJ on fast rotation and the cart does not come from the Jacobians losing the nullspace. Confirmed 2026-10-19: FEJ's linearization error during the initialization transient (Stage 3 "FEJ audit").
 2. **MSCKF on real data:** `msckf_run` and gate `stage3_real` done 2026-10-17 (Stage 1b tracks and initialization, then the filter; ATE / RE by `msckf_eval`). TUM-VI room1 8.9 cm and LaMAria R_01–03 0.23–0.74 m ATE are plausible; **EuRoC MH is broken** (MH_03–05 1.0–1.5 m, MH_02 5.8 m, MH_01 15 m: the gate FAILs on MH_01). Next: diagnose EuRoC (still periods need the zero-velocity update, item 3; MH_03–05 have another cause; the filter's 2 px measurement noise gives NIS ≈ 0.03 per row, too pessimistic), then UZH-FPV (converted and in the sweep since 2026-10-19: 13 of 15 sequences diverge because the front end's tracks last ~3 frames, see the sweep table; this is Stage 2's gyro-aided prediction, item 1 below, not a filter problem). See Stage 3 "Progress", "Real data".
-3. **Zero-velocity update**, then the right-invariant variant (plan, Stage 3).
+3. ~~**Zero-velocity update**~~ done 2026-12-26; the right-invariant variant is open (plan, Stage 3).
 4. **Cart consistency** (deprioritized): see Stage 3 "Progress".
 5. **Civera-style anchored inverse depth** (user, 2026-10-17): replace (α, β, ρ) = [x/z, y/z, 1/z] with the anchor pose plus a unit bearing (azimuth θ, elevation φ) and inverse distance ρ, as in Civera, Davison & Montiel (T-RO 2008). See Stage 3 "Progress", decision note.
 
@@ -821,6 +829,37 @@ When the IMU and the front-end disparity both say stationary, apply v = 0 as a m
 
 The same holds "in place" (user, 2026-10-11: no odometry while in place). A hand-held device rotating without translating should also hold position with v = 0. Use the test from Stage 1b's in-place start: rotation-compensated disparity ≤ 1 px, rather than the raw-disparity and accelerometer-spread tests, which tremor and rotation fail. Rotation keeps being integrated from the gyro.
 
+#### Zero-velocity update: results (2026-12-26)
+
+**Cause.** EuRoC's drone stands still early in most sequences (MH_01: 20 to 44 s). Without parallax no update ran, the IMU drifted by metres, and FEJ kept linearizing at the drifted clones. `python/drift_timeline.py` shows it per 5 s window.
+
+**Design.**
+- *Stop test:* every image of the last 1 s, and the first image of the stop, within 1 px of the newest (90th percentile), with at least half of its features in common. The accelerometer test is loose (2 m/s²): idling motors reach 1.4 m/s² on EuRoC. A jump in the newest IMU readings ends the stop.
+- *Update:* the pose is held, not integrated. R_GIᵀ v = 0, mean gyro = b_g and mean acc = −R_GIᵀ g + b_a are measurements. Body-frame velocity keeps yaw unobservable under FEJ; v = 0 in G does not.
+- *Window:* no clone is added and tracks wait, so the baseline from before the stop survives.
+- *No χ² gate on v:* an overconfident filter refused every update of the MH_02 stop. A fixed 0.5 m/s bound replaces it. Known limit: a faster estimate, or a badly wrong b_a, can still refuse a real stop.
+
+**Study** (`stage3_init_study`, 11 EuRoC sequences, geometric mean of ATE over OpenVINS's published ATE, inflated noise; diverged runs are capped, so those ratios are lower bounds):
+
+| Start | FEJ | No ZUPT | ZUPT |
+| --- | --- | --- | --- |
+| ours, ground-truth prior biases | off | 3.49x, 1 div | 1.35x |
+| ours, ground-truth prior biases | on | 18.76x, 4 div | 1.34x |
+| ours, zero prior biases | off | 2.95x | 1.62x |
+| ours, zero prior biases | on | 6.02x, 2 div | 2.28x, 1 div |
+| ground-truth state (first study) | off | 3.05x | 1.29x |
+| ground-truth state (first study) | on | 12.17x, 3 div | 1.29x |
+
+With the calibrated filter noise and zero prior biases, ZUPT on: ours 2.34x, 1 div (no FEJ) and 3.23x, 2 div (FEJ); from the ground-truth state 1.45x for both. The loss is almost all on MH_04, V1_02 and V1_01; the other eight sequences score within about 7 % of the ground-truth start. The inflated noise hides part of it (V1_02 finishes only there without FEJ), so it stays.
+
+**Initialization.** Every EuRoC gate starts from ground-truth biases, which hid its errors. From zero biases it is off by 3.1° and 0.52 m/s (sigma 0.11) on MH_04, where FEJ diverges, and by 3.6° and 0.38 m/s (sigma 0.07) on V1_02.
+
+**Other datasets** (`~/benchmark/2026-12-26_201227`):
+- UZH-FPV: 9 of 16 diverge without FEJ (13 before), 6 with FEJ. Small filter changes move single sequences between about 1 m and 1000 m, so single results there mean little until the tracks last longer.
+- LaMAria and TUM-VI room1-2: unchanged, no stops.
+- TUM-VI corridors and slides (new): 0.1 to 5.6 m without FEJ; corridor3 diverges with FEJ.
+- Simulation: unchanged. The update never fires there, because 1 px of white noise alone gives 3 px of disparity. With the threshold at 4 px (`msckf_sim_eval --zupt-disparity 4`, 10 runs) the cart still diverges, so its cause is another one.
+
 ### Error parameterization: FEJ vs right-invariant
 
 The target is GNSS-denied or partially denied operation, so yaw and position stay unobservable for long stretches and consistency matters. Both error parameterizations are implemented behind the same interface: standard multiplicative error with FEJ, and right-invariant SE₂(3) error. Only Φ, the clone Jacobian, H and the reset differ; clones, nullspace projection and QR are shared. Keep whichever has the better NEES over long simulated runs; ATE decides only if both are consistent.
@@ -930,7 +969,7 @@ Every equation in the plan artifact (Conventions, Double Sphere, Stage 1a, Stage
 | 5 | Anchored inverse depth triangulation | Was Gauss-Newton on a global xyz point. Cost is bearing residuals (plan), not Mourikis's normalized-plane pixels | `src/geometry/triangulation.cpp` | Fixed 2026-10-17: anchored inverse depth (Progress, decision) |
 | 6 | Givens nullspace projection | Householder QR | `featureUpdate` | Justified: same subspace |
 | 7 | Use every track touching the oldest clone before marginalizing | Tracks with < 3 observations (`min_observations`) drop their observation in that clone unused | `Msckf::addImage` | Open (minor) |
-| 8 | Zero-velocity update | Not implemented | — | Open (Handover, item 3) |
+| 8 | Zero-velocity update | `zeroVelocityUpdate`, `StationarityDetector` | `src/filter/zero_velocity.cpp` | Closed 2026-12-26 |
 | 9 | FEJ and right-invariant SE₂(3) behind one interface | FEJ multiplicative error only | — | Open (Handover, item 3) |
 | 10 | Window policy (Mourikis & Roumeliotis 2007, §III-E): when N_max is reached, remove N_max/3 evenly spaced poses starting from the second-oldest, always keep the oldest | FIFO: the oldest clone goes every image once the window is full (as OpenVINS); tracks touching it are used | `Msckf::addImage` | Kept (decision 2026-10-17, Progress "Window policy") |
 
@@ -952,20 +991,34 @@ The plan's accuracy target is "ATE within 20 % of OpenVINS mono, run as a binary
 
 - **Published numbers** (`python/msckf_gates/baselines.py`): the sqrtVINS paper's Table VI (T-RO 2025, arXiv 2510.10346), average ATE in degrees / meters on all 11 EuRoC sequences, monocular with online calibration, for OpenVINS (default configuration, double precision) and sqrtVINS (same configuration). The paper reports no TUM-VI or UZH-FPV numbers; OpenVINS's documentation reports none either. `stage3_real` records our ATE over each published ATE per EuRoC sequence and the geometric mean over EuRoC, per FEJ setting. The paper's averaging and alignment are ov_eval's; ours is RMSE after a position + yaw alignment, so the ratios are indicative.
 - **Measured** (`stage3_baselines`, `python/msckf_gates/stage3_baselines.py`, `scripts/baselines/run_baseline.sh`): both systems cloned unmodified into `~/work/non_commercial/` (the clean-room fence is the directory: OpenVINS is GPL, sqrtVINS LGPL; only READMEs, `docs/*.dox`, config YAMLs and launch files were read, never a source file) and built in a user-space ROS1 noetic from RoboStack (`~/micromamba`, no sudo; build flags only: `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`, the conda Eigen include path, `-include cassert -include fstream` for GCC 15). Each sequence is written once as a ROS1 bag by `python/euroc_to_rosbag.py` (pure Python `rosbags`, mono cam0 + IMU, the systems' topic names) into `/mnt/c/Users/user/data/rosbags/`; `run_baseline.sh` runs `roslaunch <pkg> serial.launch` monocular (`max_cameras:=1 use_stereo:=false`) with the system's own config for EuRoC, TUM-VI and UZH-FPV and a generated one for LaMAria's pinhole export (the EuRoC estimator settings with LaMAria's calibration, IMU noise and gravity), records `/…/poseimu` with ov_eval's `pose_to_file`, and `msckf_eval` scores the result exactly as ours. The raw LaMAria fisheye is skipped (neither system has Fisheye624). `stage3_real` then also records our ATE over each measured ATE, per sequence and as a geometric mean over the sequences both ran. Runs take about real time per sequence (the default `--workers 3` run separate ROS masters), so `stage3_baselines` is the last benchmark in `run_benchmarks.sh`.
-- **Measured (benchmark `~/benchmark/2026-10-19_234546`, mono, the systems' default configs, EuRoC Machine Hall started at the launch files' recommended offsets 40 / 35 / 17.5 / 15 / 15 s, everything else at 0 s; ATE RMSE under `msckf_eval`, position + yaw alignment):**
+- **Comparison (2026-10-20): us against OpenVINS and sqrtVINS, all monocular, all scored by `msckf_eval` (ATE RMSE in m, position + yaw alignment).** Baselines from `~/benchmark/2026-10-20_011648` with the systems' default configs (EuRoC Machine Hall started at the launch files' recommended offsets 40 / 35 / 17.5 / 15 / 15 s, everything else at 0 s), LaMAria from `gate_out/stage3_baselines` (generated config, dynamic initializer); ours from the same benchmark run. "div": ATE over 10 % of the distance travelled; "fail": no trajectory; bold: best of the three.
 
-| Sequence | OpenVINS | sqrtVINS | ours, no FEJ |
-| --- | --- | --- | --- |
-| EuRoC MH_01–05 | 0.117 / 0.213 / 0.126 / 0.156 (0.043 in the next run) / 0.469 m | 0.119 / 0.109 / – / 0.196 / 0.421 m | 2.60 / 0.84 / 0.29 / 0.36 / 0.31 m |
-| EuRoC V1_01–03 | 0.059 / 0.067 / 0.066 m | 0.070 / 0.054 / 0.077 m | 0.13 / diverged / 0.13 m |
-| EuRoC V2_01–03 | 0.115 / 0.066 / 0.147 m | 0.114 / 0.065 / 0.153 m | 0.10 / 0.19 / 0.43 m |
-| TUM-VI room1, room2 | 0.070 / 0.077 m | 1.670 / 0.050 m | 0.058 / 0.112 m |
-| UZH-FPV indoor_forward 3, 5, 6, 7, 9, 10 | 0.32 / 0.19 / 0.23 / 0.38 / 0.33 / 0.20 m | 0.39 / 0.19 / 0.27 / 0.49 / 0.25 / 0.21 m | 9.3 m / diverged ×5 |
-| UZH-FPV indoor_45 2, 4, 9, 12, 13, 14 | 0.27 / 0.30 / 0.36 / 0.29 / 0.28 / 0.25 m | crash at start | diverged ×6 |
-| UZH-FPV outdoor_forward 1, 3, 5 | 0.46 / 1.08 / 0.24 m | crash at start | 30 m / 27 m / diverged |
-| UZH-FPV outdoor_45_1 | 0.43 m | crash at start | 13.2 m |
-| LaMAria R_01–03, pinhole export (generated config, dynamic init; `gate_out/stage3_baselines`) | 0.42 / 4.48 / 0.16 m | diverged / 2.75 / 0.17 m | 0.19 / 0.91 / 0.30 m (fisheye 0.13 / 0.73 / 0.34 m) |
+| Sequence | OpenVINS | sqrtVINS | Ours, no FEJ | Ours, FEJ |
+| --- | --- | --- | --- | --- |
+| EuRoC MH_01 | **0.117** | 0.119 | 2.598 | div |
+| EuRoC MH_02 | 0.213 | **0.109** | 0.837 | 5.808 |
+| EuRoC MH_03 | **0.126** | fail | 0.293 | 0.959 |
+| EuRoC MH_04 | **0.043** | 0.196 | 0.356 | 1.171 |
+| EuRoC MH_05 | 0.469 | 0.421 | **0.306** | 1.459 |
+| EuRoC V1_01 | **0.059** | 0.070 | 0.126 | 3.679 |
+| EuRoC V1_02 | 0.067 | **0.054** | div | div |
+| EuRoC V1_03 | **0.066** | 0.077 | 0.125 | 0.477 |
+| EuRoC V2_01 | 0.115 | 0.114 | **0.098** | div |
+| EuRoC V2_02 | 0.066 | **0.065** | 0.186 | 0.236 |
+| EuRoC V2_03 | **0.147** | 0.153 | 0.434 | div |
+| TUM-VI room1 | 0.070 | 1.670 | **0.058** | 0.089 |
+| TUM-VI room2 | 0.077 | **0.050** | 0.112 | 0.169 |
+| LaMAria R_01 | 0.423 | div | **0.186** | 0.233 |
+| LaMAria R_02 | 4.478 | 2.750 | **0.908** | 0.740 |
+| LaMAria R_03 | **0.158** | 0.174 | 0.298 | 0.343 |
+| LaMAria fisheye R_01 / R_02 / R_03 | no Fisheye624 | no Fisheye624 | 0.128 / 0.725 / 0.341 | 0.123 / 0.568 / 0.331 |
+| UZH-FPV indoor_forward 3 | **0.321** | 0.394 | 9.275 | div |
+| UZH-FPV indoor_forward 5 / 6 / 7 / 9 / 10 | 0.19 / 0.23 / 0.38 / 0.33 / 0.20 | 0.19 / 0.27 / 0.49 / 0.25 / 0.21 | div ×5 | div, div, 10.6, div, div |
+| UZH-FPV indoor_45 2 / 4 / 9 / 12 / 13 / 14 | 0.27 / 0.30 / 0.36 / 0.29 / 0.28 / 0.25 | fail ×6 | div ×6 | 8.8, div ×5 |
+| UZH-FPV outdoor_forward 1 / 3 / 5 | 0.46 / 1.08 / 0.24 | fail ×3 | div / 26.8 / div | div ×3 |
+| UZH-FPV outdoor_45_1 | 0.433 | fail | div | div |
 
+  Summary over the 32 sequences all three ran on (the fisheye export excluded): runs that finished without diverging, OpenVINS 32, sqrtVINS 20, ours 17. Where both finished, we are better than OpenVINS on 5 of 17 (geometric mean of our ATE / theirs 2.5×) and better than sqrtVINS on 4 of 14 (1.8×). We win on MH_05, V2_01, TUM-VI room1 and LaMAria R_01 / R_02 and are typically 2–3× worse on the rest of EuRoC and TUM-VI; the gap is the 15 divergences (UZH-FPV and V1_02: tracks last ~3 frames, Stage 2 gyro-aided prediction) and MH_01 / MH_02 (still periods, zero-velocity update). FEJ is worse everywhere except LaMAria. TUM-VI rooms 3–6, corridors and slides are not in this table yet (downloading 2026-10-20).
   The published OpenVINS EuRoC numbers (0.06–0.41 m) and the measured ones agree to within the alignment and averaging differences, except MH_02 (0.21 vs 0.17) and MH_04 (0.16 vs 0.25). sqrtVINS, with its own configs: MH_03 never initializes from the 17.5 s start (its static initializer waits for a jerk after a rest; its dynamic initializer is off in its EuRoC config, and we do not tune their configs), TUM-VI room1 drifts to 1.67 m, and its `uzhfpv_indoor_45` and `uzhfpv_outdoor` configs make the node exit at start (`class_loader::LibraryUnloadException`, no estimator output), while its `uzhfpv_indoor` config runs; it also segfaults at the end of every bag after the trajectory is written (harmless). OpenVINS is the plan's reference and runs everywhere. **Where our front end holds (TUM-VI, EuRoC V2_01, LaMAria) we are at or near OpenVINS, and on LaMAria R_01 and R_02 ahead of both baselines with their default EuRoC settings; where it loses tracks (UZH-FPV, V1_02) we diverge and OpenVINS does not.** The first LaMAria attempt of this run failed in our generated config (unindented YAML sequences, which OpenCV's FileStorage rejects; fixed and verified with `cv2.FileStorage`), so LaMAria and the re-extracted UZH-FPV outdoor_45_1 are in the follow-up run (`stage3_baselines` + `stage3_real` together).
 
 ### Stage 3 metrics

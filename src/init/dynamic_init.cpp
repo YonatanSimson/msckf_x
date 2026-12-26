@@ -22,29 +22,25 @@ double quantile(std::vector<double>& x, double q) {
   return x[i];
 }
 
-// Bearings of the features seen in both frames, (in a, in b).
-std::vector<std::pair<Eigen::Vector3d, Eigen::Vector3d>> commonBearings(const InitFrame& a, const InitFrame& b) {
+}  // namespace
+
+BearingPairs commonBearings(const InitFrame& a, const InitFrame& b) {
   std::map<int64_t, Eigen::Vector3d> in_b(b.bearings.begin(), b.bearings.end());
-  std::vector<std::pair<Eigen::Vector3d, Eigen::Vector3d>> out;
+  BearingPairs out;
   for (const auto& [id, ba] : a.bearings) {
     if (const auto it = in_b.find(id); it != in_b.end()) out.emplace_back(ba, it->second);
   }
   return out;
 }
 
-// Angle (rad) between the bearings of the features seen in both the first and
-// the last frame, at the given quantile; < 0 when they share none.
-double disparityQuantile(const std::vector<InitFrame>& frames, double q) {
-  if (frames.size() < 2) return -1.0;
+double disparityQuantile(const BearingPairs& pairs, double q) {
   std::vector<double> d;
-  for (const auto& [b0, b1] : commonBearings(frames.front(), frames.back())) {
+  for (const auto& [b0, b1] : pairs) {
     d.push_back(std::atan2(b0.cross(b1).norm(), b0.dot(b1)));
   }
   if (d.empty()) return -1.0;
   return quantile(d, q);
 }
-
-}  // namespace
 
 std::optional<ImuInitState> inPlaceInitialize(const std::vector<ImuSample>& imu, const std::vector<InitFrame>& frames,
                                               const Sophus::SE3d& T_IC, const Eigen::Vector3d& gyro_bias,
@@ -250,7 +246,10 @@ DynamicInitResult initializeDynamic(const std::vector<ImuSample>& imu, const std
       }
       std::optional<double> disparity;
       if (config.pixels_per_radian > 0.0) {
-        const double d = disparityQuantile(tail, config.still_disparity_quantile);
+        const double d =
+            tail.size() < 2
+                ? -1.0
+                : disparityQuantile(commonBearings(tail.front(), tail.back()), config.still_disparity_quantile);
         // No common feature over the window: no evidence of stillness.
         disparity = d < 0.0 ? 1e9 : d * config.pixels_per_radian;
       }

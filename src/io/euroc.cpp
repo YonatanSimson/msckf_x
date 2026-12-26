@@ -52,8 +52,9 @@ std::vector<EurocState> readEurocStates(const std::string& path) {
     std::vector<double> v;
     for (const std::string& tok : splitCsv(line)) v.push_back(std::stod(tok));
     if (v.size() < 17) return {};
-    out.push_back({v[0] * 1e-9, Eigen::Vector3d(v[8], v[9], v[10]), Eigen::Vector3d(v[11], v[12], v[13]),
-                   Eigen::Vector3d(v[14], v[15], v[16])});
+    const Sophus::SO3d R_GI(Eigen::Quaterniond(v[4], v[5], v[6], v[7]).normalized());
+    out.push_back({v[0] * 1e-9, R_GI, Eigen::Vector3d(v[1], v[2], v[3]), Eigen::Vector3d(v[8], v[9], v[10]),
+                   Eigen::Vector3d(v[11], v[12], v[13]), Eigen::Vector3d(v[14], v[15], v[16])});
   }
   return out;
 }

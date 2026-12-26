@@ -3,6 +3,7 @@
 #include "msckf/camera/camera_model.h"
 #include "msckf/filter/feature_update.h"
 #include "msckf/filter/filter_state.h"
+#include "msckf/filter/zero_velocity.h"
 
 #include <map>
 #include <optional>
@@ -14,6 +15,7 @@ struct MsckfOptions {
   StateOptions state;
   ImuNoise noise;
   UpdateOptions update;
+  ZeroVelocityOptions zero_velocity;
   int max_clones = 11;  // sliding window
 };
 
@@ -25,10 +27,14 @@ struct FeatureObservation {
 
 struct FrameResult {
   UpdateStats update;
+  bool zero_velocity = false;  ///< the image was handled by the zero-velocity update
+  Sophus::SE3d T_GI;           ///< IMU pose at the image time, after the update
+  Eigen::Matrix<double, 6, 6> cov_pose = Eigen::Matrix<double, 6, 6>::Zero();  ///< its [dtheta, dp] covariance
   double time_ms = 0.0;
 };
 
-// Monocular MSCKF (plan, Stage 3). Per image:
+// Monocular MSCKF (plan, Stage 3). An image taken standing still only gets the
+// zero-velocity update: no clone, and the tracks wait. Any other image:
 //  1. propagate to the image time t_cam + t_d and clone the IMU pose;
 //  2. append the observations to their tracks;
 //  3. update with every track that ended (not seen in this image) and, when
@@ -51,11 +57,15 @@ class Msckf {
   const MsckfOptions& options() const { return options_; }
 
  private:
+  bool holdStill(double t);
+  void trimImu();
+
   CameraModelPtr camera_;
   MsckfOptions options_;
   FilterState state_;
   std::vector<ImuSample> imu_;
   std::map<int64_t, FeatureTrack> tracks_;
+  StationarityDetector stationarity_;
 };
 
 }  // namespace msckf::filter
