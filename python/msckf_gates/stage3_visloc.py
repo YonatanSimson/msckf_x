@@ -15,12 +15,17 @@ UZH-FPV goes through visloc's own converter (Double Sphere images, its IMU
 noise), cached in <MSCKF_DATA>/uzh_fpv_visloc. It also moves the ground truth
 onto the IMU clock; only the SE(3) score uses that one.
 
+The ratios are indicative on EuRoC: each system is scored over the span it ran,
+and stage3_baselines starts OpenVINS 15-40 s late on the Machine Hall. visloc
+uses fixed calibration biases, msckf_x ground-truth biases as its prior.
+
 Needs the visloc-rs clone in $MSCKF_VISLOC (default ~/work/visloc-rs), built:
 
     cargo build --locked --profile release-rt --example basalt_euroc_vio_demo
 
-Gated: every run finishes, and every documented ATE is reproduced within
-10 % or 1 cm, whichever is larger. A failed reproduction is a finding about
+Gated: every run finishes, every documented sequence (matching --only) is
+scored, and every documented ATE is reproduced within 10 % or 1 cm, whichever
+is larger. A failed reproduction is a finding about
 the published numbers, not about msckf_x.
 """
 
@@ -28,6 +33,7 @@ import argparse
 import json
 import math
 import os
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -86,7 +92,21 @@ class Scores:
 
     @property
     def lost(self) -> bool:
-        return not self.posyaw_m <= MAX_ATE_FRACTION * self.length_m
+        return math.isinf(ate_or_lost(self.posyaw_m, self.length_m))
+
+
+@dataclass(frozen=True)
+class Reference:
+    """Ground truth and the msckf_eval alignment a trajectory is scored with."""
+
+    gt: Path
+    gt_format: str
+    align: str
+
+
+def ate_or_lost(ate_m: float, length_m: float) -> float:
+    """The ATE, infinite when it is no longer a small part of the path."""
+    return ate_m if ate_m <= MAX_ATE_FRACTION * length_m else math.inf
 
 
 def visloc_dir() -> Path:
@@ -98,6 +118,11 @@ def visloc_demo() -> Path:
     if not demo.exists():
         raise SystemExit(f"{demo} not found; build it first (see {Path(__file__).name})")
     return demo
+
+
+def visloc_commit() -> str:
+    command = ["git", "-C", str(visloc_dir()), "describe", "--always", "--dirty"]
+    return subprocess.run(command, capture_output=True, text=True, check=False).stdout.strip() or "unknown"
 
 
 def recipe_of(seq: Sequence) -> Recipe:
@@ -135,10 +160,10 @@ def write_config(recipe: Recipe, path: Path) -> None:
     path.write_text(json.dumps(config, indent=2) + "\n")
 
 
-def evaluate(gt: tuple[Path, str], est: Path, align: str, out: Path) -> dict[str, str]:
-    """The msckf_eval metrics of est against gt (path, format)."""
-    run([tool("msckf_eval"), "--gt", gt[0], "--gt-format", gt[1], "--est", est, "--align", align, "--out", out],
-        log=out.parent / f"{out.name}.log")  # fmt: skip
+def evaluate(est: Path, ref: Reference, out: Path) -> dict[str, str]:
+    """The msckf_eval metrics of est."""
+    run([tool("msckf_eval"), "--gt", ref.gt, "--gt-format", ref.gt_format, "--est", est, "--align", ref.align,
+         "--out", out], log=out.parent / f"{out.name}.log")  # fmt: skip
     metrics = read_csv(out / "metrics.csv")[0]
     if metrics["error"]:
         raise RuntimeError(f"msckf_eval: {metrics['error']}")
@@ -150,10 +175,23 @@ def run_visloc(seq: Sequence, out: Path, threads: int) -> None:
         convert_uzh(seq, out)
     recipe, d = recipe_of(seq), out / seq.name
     d.mkdir(parents=True, exist_ok=True)
+    for stale in ("trajectory.tum", "summary.txt"):
+        (d / stale).unlink(missing_ok=True)
     write_config(recipe, d / "config.json")
     run([visloc_demo(), "--euroc-dir", recipe.dataset, "--calibration", recipe.calibration, "--config",
          d / "config.json", "--mono", *recipe.flags, "--threads", threads, "--no-trace", "--no-marg-data",
          "--out-dir", d], log=d / "run.log")  # fmt: skip
+
+
+def require_complete(d: Path) -> None:
+    """Raises unless the trajectory in d has one pose per frame visloc processed."""
+    summary = d / "summary.txt"
+    if not summary.exists():
+        raise RuntimeError(f"{summary} is missing: the run did not finish")
+    fields = dict(line.split("=", 1) for line in summary.read_text().splitlines() if "=" in line)
+    poses = sum(not line.startswith("#") for line in (d / "trajectory.tum").read_text().splitlines())
+    if poses != int(fields["frames_processed"]):
+        raise RuntimeError(f"{poses} poses for {fields['frames_processed']} frames in {d}")
 
 
 def run_and_score(seq: Sequence, out: Path, args: argparse.Namespace) -> Scores | str:
@@ -163,8 +201,9 @@ def run_and_score(seq: Sequence, out: Path, args: argparse.Namespace) -> Scores 
     try:
         if not (args.reuse and est.exists()):
             run_visloc(seq, out, args.threads)
-        se3 = evaluate((recipe.gt, recipe.gt_format), est, "se3", d / "eval_se3")
-        posyaw = evaluate((seq.gt, "euroc"), est, "posyaw", d / "eval")
+        require_complete(d)
+        se3 = evaluate(est, Reference(recipe.gt, recipe.gt_format, "se3"), d / "eval_se3")
+        posyaw = evaluate(est, Reference(seq.gt, "euroc", "posyaw"), d / "eval")
     except RuntimeError as e:
         return str(e)
     return Scores(fnum(se3["ate_rmse_m"]), fnum(posyaw["ate_rmse_m"]), fnum(posyaw["length_m"]))
@@ -175,15 +214,16 @@ def reproduced(ours: float, published: float) -> bool:
 
 
 def ate_of(metrics_csv: Path) -> float:
-    """Position + yaw ATE of another system's scored run, NaN when absent, failed or lost."""
+    """Position + yaw ATE of another system's scored run: NaN when absent or failed, infinite when lost."""
     if not metrics_csv.exists():
         return math.nan
     m = read_csv(metrics_csv)[0]
-    ate = fnum(m["ate_rmse_m"])
-    return ate if ate <= MAX_ATE_FRACTION * fnum(m["length_m"]) else math.nan
+    return math.nan if m["error"] else ate_or_lost(fnum(m["ate_rmse_m"]), fnum(m["length_m"]))
 
 
 def cell(ate: float) -> str:
+    if math.isinf(ate):
+        return "lost"
     return "-" if math.isnan(ate) else f"{ate:.3f}"
 
 
@@ -195,7 +235,7 @@ def comparison(seqs: list[Sequence], scores: dict[str, Scores], args: argparse.N
         rows.append([
             PUBLISHED.get(s.name, math.nan),
             v.se3_m if v else math.nan,
-            v.posyaw_m if v and not v.lost else math.nan,
+            ate_or_lost(v.posyaw_m, v.length_m) if v else math.nan,
             ate_of(args.baselines / "openvins" / s.name / "eval" / "metrics.csv"),
             ate_of(args.msckf / f"{s.name}_nofej" / "eval" / "metrics.csv"),
         ])  # fmt: skip
@@ -210,9 +250,9 @@ def table(seqs: list[Sequence], rows: list[list[float]]) -> str:
 
 
 def geometric_mean_ratio(rows: list[list[float]], numerator: int, denominator: int) -> tuple[float, int]:
-    """Geometric mean of one column over another, and the sequences both have."""
+    """Geometric mean of one column over another, and the sequences both finished."""
     pairs = [(r[numerator], r[denominator]) for r in rows]
-    logs = [math.log(a / b) for a, b in pairs if not math.isnan(a) and not math.isnan(b)]
+    logs = [math.log(a / b) for a, b in pairs if math.isfinite(a) and math.isfinite(b)]
     return (float(np.exp(np.mean(logs))), len(logs)) if logs else (math.nan, 0)
 
 
@@ -224,12 +264,22 @@ def record_scores(report: GateReport, scores: dict[str, Scores]) -> None:
             report.note(f"visloc {name}: LOST, ATE {s.posyaw_m:.2f} m over {s.length_m:.0f} m")
 
 
-def check_reproduction(report: GateReport, scores: dict[str, Scores]) -> None:
-    documented = {n: s.se3_m for n, s in scores.items() if n in PUBLISHED}
-    off = [n for n, ate in documented.items() if not reproduced(ate, PUBLISHED[n])]
+def check_reproduction(report: GateReport, scores: dict[str, Scores], only: str) -> None:
+    documented = {n: ate for n, ate in PUBLISHED.items() if only in n}
+    missing = [n for n in documented if n not in scores]
+    off = [n for n, ate in documented.items() if n in scores and not reproduced(scores[n].se3_m, ate)]
+    for n in missing:
+        report.note(f"not scored: {n}")
     for n in off:
-        report.note(f"not reproduced: {n}, docs {PUBLISHED[n]:.3f} m, here {documented[n]:.3f} m")
-    report.check(f"documented ATEs not reproduced, of {len(documented)}", len(off), "<=", 0)
+        report.note(f"not reproduced: {n}, docs {documented[n]:.3f} m, here {scores[n].se3_m:.3f} m")
+    report.check("visloc runs scored", len(scores), ">=", 1)
+    report.check("documented sequences not scored", len(missing), "<=", 0)
+    report.check("documented ATEs not reproduced", len(off), "<=", 0)
+
+
+def note_sources(report: GateReport, args: argparse.Namespace) -> None:
+    report.note("visloc: " + ("trajectories reused" if args.reuse else f"commit {visloc_commit()}"))
+    report.note(f"OpenVINS from {args.baselines / 'openvins'}, msckf_x from {args.msckf}")
 
 
 def note_ratios(report: GateReport, seqs: list[Sequence], rows: list[list[float]]) -> None:
@@ -258,14 +308,21 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def main() -> int:
-    args = parse_args()
-    out = gate_out(args.out)
-    report = GateReport("Stage 3: visloc-rs mono VIO on our sequences")
+def selected_sequences(report: GateReport, args: argparse.Namespace) -> list[Sequence]:
     uzh = present([args.uzh_fpv / f"{n}{UZH_SUFFIX}" for n in sequences.UZH_FPV], report, "UZH-FPV")
     seqs = [*sequences.euroc(args.euroc), *on_disk(sequences.tumvi(args.tumvi), report, "TUM-VI"),
             *sequences.uzh_fpv(uzh)]  # fmt: skip
-    seqs = [s for s in seqs if args.only in s.name]
+    return [s for s in seqs if args.only in s.name]
+
+
+def main() -> int:
+    args = parse_args()
+    if not args.reuse:
+        visloc_demo()
+    out = gate_out(args.out)
+    report = GateReport("Stage 3: visloc-rs mono VIO on our sequences")
+    note_sources(report, args)
+    seqs = selected_sequences(report, args)
     with ThreadPoolExecutor(max_workers=args.workers) as ex:
         results = list(ex.map(lambda s: run_and_score(s, out, args), seqs))
     failures = {s.name: r for s, r in zip(seqs, results) if isinstance(r, str)}
@@ -273,13 +330,16 @@ def main() -> int:
     for name, error in failures.items():
         report.note(f"visloc {name}: FAILED ({error})")
     report.check("visloc runs failed", len(failures), "<=", 0)
-    check_reproduction(report, scores)
+    check_reproduction(report, scores, args.only)
     record_scores(report, scores)
     rows = comparison(seqs, scores, args)
     note_ratios(report, seqs, rows)
     status = report.finish(out)
     with (out / "report.md").open("a") as f:
-        f.write("\nATE RMSE in m; - means not run, failed or lost.\n\n" + table(seqs, rows))
+        f.write(
+            "\nATE RMSE in m; 'lost': over a tenth of the path, left out of the ratios; -: not run or failed.\n\n"
+            + table(seqs, rows)
+        )
     return status
 
 

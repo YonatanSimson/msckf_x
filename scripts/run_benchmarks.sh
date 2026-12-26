@@ -35,7 +35,7 @@ while getopts "r:b:h" opt; do
   case "$opt" in
     r) root="$OPTARG" ;;
     b) baseline=(--baseline "$OPTARG") ;;
-    h) sed -n '2,24p' "$0"; exit 0 ;;
+    h) sed -n '2,26p' "$0"; exit 0 ;;
     *) exit 2 ;;
   esac
 done
