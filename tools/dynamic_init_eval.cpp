@@ -114,7 +114,7 @@ struct Args {
   double sim_pixel_noise = -1.0;  // sim: override SimConfig::pixel_noise (px) when >= 0 (--sim-pixel-noise)
   double still_noise_px = 0.0;  // sim: its pixel noise (see evaluateRetry)
   double restart = 0.0;  // s; > 0: after a failed retry, start again every `restart` s ("restart" rows)
-  double min_excitation = DynamicInitConfig{}.linear.min_acc_excitation;  // m/s^2 (the pipeline's: 0, scale gate instead)
+  double min_excitation = DynamicInitConfig{}.linear.min_acc_excitation;  // m/s^2 (the pipeline's: 0, see scale gate)
 };
 
 // Ground truth for one window: the first IMU frame's gravity and velocity,
@@ -557,7 +557,8 @@ int runEuroc(const Args& a) {
   // State ground truth (EuRoC layout: velocity and biases) when the file has
   // it: its velocity is the truth; pose-only files (TUM-VI) are differenced.
   const std::vector<io::EurocState> state = io::readEurocStates(a.gt);
-  if (a.bias != "zero" && state.empty()) throw std::runtime_error("--bias " + a.bias + " needs EuRoC's state ground truth");
+  if (a.bias != "zero" && state.empty())
+    throw std::runtime_error("--bias " + a.bias + " needs EuRoC's state ground truth");
 
   // Frames from the tracks: bearings unprojected from the raw pixels.
   std::vector<InitFrame> all;

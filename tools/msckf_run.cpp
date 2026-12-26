@@ -1,7 +1,7 @@
 // MSCKF on a recorded sequence (plan, Stage 3: "MSCKF on real data").
 //
 //   msckf_run --euroc DIR --tracks tracks.csv --out DIR [--cam cam0] [--camchain YAML] [--imu-yaml YAML]
-//             [--gt CSV --bias zero|gt --init estimate|gt] [--imu-noise-scale K] [--pixel-sigma PX]
+//             [--gt CSV --bias zero|gt|gyro-gt|acc-gt --init estimate|gt] [--imu-noise-scale K] [--pixel-sigma PX]
 //             [--gyro-bias-sigma RPS] [--acc-bias-sigma MPS2]
 //             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
 //
@@ -101,11 +101,10 @@ Sequence loadSequence(const Args& a) {
   // Camera times onto the IMU clock with the calibrated shift; t_d then estimates the remainder.
   for (io::TrackedFrame& f : s.frames) f.t += s.camera.timeshift_cam_imu;
   if (s.frames.empty() || s.imu.empty()) throw std::runtime_error("no images or no IMU samples");
-  if (a.bias != "zero" && a.bias != "gt") throw std::invalid_argument("--bias " + a.bias);
   if (a.init != "estimate" && a.init != "gt") throw std::invalid_argument("--init " + a.init);
   if (!a.gt.empty()) s.truth = io::readEurocStates(a.gt);
-  if ((a.bias == "gt" || a.init == "gt") && s.truth.empty()) {
-    throw std::runtime_error("--bias gt and --init gt need EuRoC's state ground truth");
+  if ((a.bias != "zero" || a.init == "gt") && s.truth.empty()) {
+    throw std::runtime_error("--bias other than zero and --init gt need EuRoC's state ground truth");
   }
   s.noise = loadImuNoise(a);
   return s;
@@ -124,13 +123,6 @@ std::vector<InitFrame> initFrames(const Sequence& s) {
   return out;
 }
 
-// Ground-truth biases at t (--bias gt), else zero.
-std::pair<Eigen::Vector3d, Eigen::Vector3d> priorBiases(const Sequence& s, const Args& a, double t) {
-  if (a.bias == "zero") return {Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero()};
-  const io::EurocState& truth = groundTruthAtOrAfter(s.truth, t);
-  return {truth.bg, truth.ba};
-}
-
 std::string initKind(const DynamicInitResult& r) {
   return r.in_place ? "in_place" : r.is_static ? "static" : r.linear_only ? "linear" : "dynamic";
 }
@@ -146,7 +138,7 @@ Initialization initialize(const Sequence& s, const Args& a) {
   if (a.acc_bias_sigma) cfg.refinement.acc_bias_sigma = cfg.static_init.acc_bias_sigma = *a.acc_bias_sigma;
   const double t_end = std::min(frames.back().t, s.imu.back().t) - cfg.max_window;
   for (double t0 = std::max(frames.front().t, s.imu.front().t) + 0.5; t0 < t_end; t0 += kRetryStep) {
-    const auto [bg, ba] = priorBiases(s, a, t0);
+    const auto [bg, ba] = biasPrior(a.bias, s.truth, t0);
     const DynamicInitResult r = initializeDynamic(s.imu, frames, t0, s.camera.T_IC, bg, ba,
                                                   scaled(s.noise, a.imu_noise_scale), cfg);
     if (r.ok) return {r.refinement.state, initKind(r)};

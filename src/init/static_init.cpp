@@ -134,7 +134,7 @@ std::optional<ImuInitState> staticInitialize(const std::vector<ImuSample>& imu, 
   const double walk_bg = config.noise.gyro_bias_walk * config.noise.gyro_bias_walk * T / 3.0;
   P.block<3, 3>(kBa, kBa) = cov_ba - gain * var_ba * z * z.transpose() + walk_ba * I3;
   P.block<3, 3>(kBg, kBg) =
-      (config.noise.gyro_noise * config.noise.gyro_noise / T + walk_bg + std::pow(config.residual_rotation_sigma, 2)) * I3;
+      (std::pow(config.noise.gyro_noise, 2) / T + walk_bg + std::pow(config.residual_rotation_sigma, 2)) * I3;
   P.block<3, 3>(kP, kP) = config.position_sigma * config.position_sigma * I3;
   P.block<3, 3>(kV, kV) = config.velocity_sigma * config.velocity_sigma * I3;
   return s;

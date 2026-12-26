@@ -51,7 +51,9 @@ TEST(BiasPrior, TakesOnlyTheRequestedBiasFromTheTruth) {
 
 TEST(BiasPrior, ZeroNeedsNoTruth) { EXPECT_EQ(biasPrior("zero", {}, 0.5).gyro, Eigen::Vector3d::Zero()); }
 
-TEST(BiasPrior, ThrowsOnAnUnknownKind) { EXPECT_THROW(biasPrior("half", {truthState(1.0)}, 0.5), std::invalid_argument); }
+TEST(BiasPrior, ThrowsOnAnUnknownKind) {
+  EXPECT_THROW(biasPrior("half", {truthState(1.0)}, 0.5), std::invalid_argument);
+}
 
 TEST(InitStateError, IgnoresTheYawGauge) {
   ImuInitState estimate = groundTruthInit(truthState(1.0));

@@ -131,47 +131,74 @@ DynamicInitResult run(const Data& d, const std::vector<ImuSample>& imu, double t
   return initializeDynamic(imu, d.frames, t_start, T_IC(d.c), zero, zero, d.c.imu_noise, cfg);
 }
 
-// IMU that starts after the window's first frame: refused, not thrown.
-// A drone standing with idling motors: 1 m/s^2 of vibration, a gyro bias of
-// EuRoC's size, and images shifting by drift_px over each 0.5 s.
-DynamicInitResult initializeVibrating(double drift_px, const Eigen::Vector3d& gyro_bias) {
+// A drone standing with idling motors and a gyro bias of EuRoC's size.
+struct Vibration {
+  double acc_std = 1.0;        // m/s^2, horizontal
+  double drift_px = 0.2;       // image shift over each 0.5 s
+  int lasting_tracks = 40;     // of 40 per image; the others change id in every image
+  double acc_bias_up = 0.0;    // m/s^2
+  double acc_bias_sigma = 0.05;
+};
+
+const Eigen::Vector3d kGyroBias(-0.002, 0.021, 0.077);
+
+std::vector<ImuSample> vibratingImu(const Vibration& v) {
   std::vector<ImuSample> imu;
   for (int k = 0; k <= 400; ++k) {
-    const double t = 0.005 * k;
-    imu.push_back({t, gyro_bias, -kGravity + Eigen::Vector3d(1.4 * std::sin(2.0 * M_PI * 40.0 * t), 0.0, 0.0)});
+    const double t = 0.005 * k, shake = std::sqrt(2.0) * v.acc_std * std::sin(2.0 * M_PI * 40.0 * t);
+    imu.push_back({t, kGyroBias, -kGravity + Eigen::Vector3d(shake, 0.0, v.acc_bias_up)});
   }
+  return imu;
+}
+
+DynamicInitResult initializeVibrating(const Vibration& v) {
   DynamicInitConfig cfg;
   cfg.pixels_per_radian = 458.0;
   cfg.max_window = cfg.min_window;
+  cfg.static_init.acc_bias_sigma = v.acc_bias_sigma;
   std::vector<InitFrame> frames;
   for (int k = 0; k <= 20; ++k) {
     InitFrame& f = frames.emplace_back();
     f.t = 0.05 * k;
-    const double shift = drift_px / cfg.pixels_per_radian * f.t / 0.5;
-    for (int i = 0; i < 40; ++i) f.bearings.emplace_back(i, Eigen::Vector3d(0.02 * i - 0.4 + shift, 0.0, 1.0).normalized());
+    const double shift = v.drift_px / cfg.pixels_per_radian * f.t / 0.5;
+    for (int i = 0; i < 40; ++i) {
+      const int id = i < v.lasting_tracks ? i : 1000 * (k + 1) + i;
+      f.bearings.emplace_back(id, Eigen::Vector3d(0.02 * i - 0.4 + shift, 0.0, 1.0).normalized());
+    }
   }
-  return initializeDynamic(imu, frames, 0.0, Sophus::SE3d(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                           ImuNoise{}, cfg);
+  const Eigen::Vector3d zero = Eigen::Vector3d::Zero();
+  return initializeDynamic(vibratingImu(v), frames, 0.0, Sophus::SE3d(), zero, zero, ImuNoise{}, cfg);
 }
 
 TEST(DynamicInit, StillImagesGiveTheGyroBiasDespiteVibration) {
-  const Eigen::Vector3d gyro_bias(-0.002, 0.021, 0.077);
-
-  const DynamicInitResult r = initializeVibrating(0.2, gyro_bias);
+  const DynamicInitResult r = initializeVibrating({});
 
   ASSERT_TRUE(r.ok) << r.reason;
   EXPECT_TRUE(r.is_static);
   EXPECT_FALSE(r.in_place);
-  EXPECT_LT((r.refinement.state.gyro_bias - gyro_bias).norm(), 1e-9);
-  EXPECT_NEAR(std::sqrt(r.refinement.state.P(imu_err::kBg, imu_err::kBg)), 1.0 / (458.0 * 0.5), 5e-4);
+  EXPECT_LT((r.refinement.state.gyro_bias - kGyroBias).norm(), 1e-9);
 }
 
-TEST(DynamicInit, MovingImagesAreNotAStop) {
-  const DynamicInitResult r = initializeVibrating(5.0, Eigen::Vector3d(-0.002, 0.021, 0.077));
+TEST(DynamicInit, GyroBiasSigmaAdmitsRotationAboutTheOpticalAxis) {
+  const DynamicInitResult r = initializeVibrating({});
 
-  EXPECT_FALSE(r.is_static);
+  // 1 px over 0.5 s at the 90th percentile of the off-axis angles, whose sine is 0.34.
+  EXPECT_NEAR(std::sqrt(r.refinement.state.P(imu_err::kBg, imu_err::kBg)), 1.0 / (458.0 * 0.5 * 0.34), 5e-4);
 }
 
+TEST(DynamicInit, WideBiasPriorAdmitsALargeBiasAlongGravity) {
+  EXPECT_TRUE(initializeVibrating({.acc_bias_up = 0.35, .acc_bias_sigma = 0.15}).is_static);
+}
+
+TEST(DynamicInit, MovingImagesAreNotAStop) { EXPECT_FALSE(initializeVibrating({.drift_px = 5.0}).is_static); }
+
+TEST(DynamicInit, AFewStuckTracksAreNotAStop) {
+  EXPECT_FALSE(initializeVibrating({.lasting_tracks = 15}).is_static);
+}
+
+TEST(DynamicInit, StrongShakingIsNotAStop) { EXPECT_FALSE(initializeVibrating({.acc_std = 3.0}).is_static); }
+
+// IMU that starts after the window's first frame: refused, not thrown.
 TEST(DynamicInit, RefusesWindowBeforeTheImu) {
   const Data d = handheld();
   std::vector<ImuSample> imu;

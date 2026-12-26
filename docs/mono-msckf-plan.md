@@ -583,19 +583,22 @@ Earlier result, all frames: EuRoC: 7 of 67 starts fail (excitation gate 3, too f
 | both zero | 2.44 deg | 0.228 m/s | 14.0 |
 | both zero, gyro sigma 0.1 rad/s | 3.19 deg | 0.579 m/s | 3.7 |
 
+586 to 605 of the starts succeeded, so the rows cover slightly different sets.
+
 A wider gyro prior makes the start consistent, not accurate.
 
 **Fix: use the rest at the start.** 9 of the 11 sequences start at rest, but only two passed as static: idling motors shake the accelerometer above 0.1 m/s^2, and the in-place test needs the gyro bias. Decisions:
 - When the raw disparity is below 1 px, the images decide, up to 2 m/s^2 of accelerometer spread (the zero-velocity update's limits, now shared).
-- Gyro bias = mean gyro. Its sigma includes the rotation that 1 px allows over the window (2.2 mrad/s for 1 s).
-- Accelerometer bias: at rest only its component along gravity is observable (|f| - g). Every static start now estimates it. The horizontal components stay correlated with the tilt; the filter separates them once the device rotates.
+- Gyro bias = mean gyro. Its sigma includes the rotation that 1 px allows over the window. For 0.5 s, the usual window, that is 4.4 mrad/s, divided by the sine of the off-axis angle to cover rotation about the optical axis. It is not fused with the prior: a prior calibration's 5 mrad/s would pull a cold start halfway back to zero.
+- Accelerometer bias: at rest only its component along gravity is observable (|f| - g). Static starts estimate it, well when calm. With vibration it is weak (gain 0.11 at the default 0.05 prior sigma and 0.5 s), because the residual velocity change hides it; in-place starts keep the prior. The horizontal components stay correlated with the tilt; the filter separates them once the device rotates.
 - This is outside the sqrtVINS paper, which takes the biases as known.
 
-**Result** (`stage3_init_study --bias zero`, ZUPT on, geometric mean ATE over OpenVINS's published): no FEJ 1.62x -> 1.30x, FEJ 2.28x (1 diverged) -> 1.28x (none). The ground-truth start gives 1.29x / 1.29x. Bias sigmas for an uncalibrated IMU (`--bias uncalibrated`) give the same ratios.
+**Result** (`stage3_init_study --bias zero`, ZUPT on, geometric mean ATE over OpenVINS's published): no FEJ 1.62x -> 1.30x, FEJ 2.28x (1 diverged) -> 1.28x (none). The ground-truth start gives 1.29x / 1.29x; our start from ground-truth biases 1.30x / 1.33x. Differences of a few percent are noise. Without ZUPT results stay erratic (V1_02 diverges or not on small changes). Bias sigmas for an uncalibrated IMU (`--bias uncalibrated`) give the same ratios.
 
 **Open.**
 - MH_01 and MH_02 start in motion. Dynamic starts from zero biases are unchanged by this fix (NEES 14).
-- V1_01 has 0.55 m/s^2 of accelerometer bias, 5 sigma of the 0.1 prior: 2.6 deg of tilt error against a sigma of 1.2.
+- V1_01 has 0.55 m/s^2 of accelerometer bias, 11 sigma of the default 0.05 prior: 2.6 deg of tilt error against a sigma of 1.2 (1.4 with a 0.1 prior).
+- Disparity cannot see slow motion past a distant scene: 1 px in 0.5 s is 0.09 m/s at 20 m and 0.44 m/s at 100 m, against a claimed 0.05 m/s. Watch the outdoor static starts.
 
 ### Stage 1 metrics
 

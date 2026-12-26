@@ -48,7 +48,9 @@ namespace msckf {
 // This needs no gyro bias: the mean gyro gives it, with the rotation the
 // disparity limit leaves possible as its sigma. The in-place test below does
 // need it: an unknown bias of 0.08 rad/s (EuRoC) looks like 18 px of motion
-// in 0.5 s.
+// in 0.5 s. Limit: disparity cannot see slow motion past a distant scene
+// (1 px in 0.5 s is 0.09 m/s at 20 m, 0.44 m/s at 100 m, f = 458 px); the
+// hand-off then claims v = 0 with in_place_velocity_sigma.
 // In place: a handheld device held "still" still rotates (TUM-VI room1
 // starts with 1-6 deg/s of hand wobble, 0.1-0.4 m/s^2 of tremor and 2-8 px
 // of raw disparity per 0.5 s, but 1-3 cm/s of translation), which fails both

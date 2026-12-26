@@ -206,6 +206,15 @@ std::vector<InitFrame> lastFrames(const std::vector<InitFrame>& frames, double l
   return out;
 }
 
+// The rotation rate (rad/s) that keeps the disparity under max_px over `length` seconds, for the worst axis: about
+// the optical axis a feature moves only by the sine of its off-axis angle.
+double hiddenRotationRate(const InitFrame& frame, double max_px, double length, const DynamicInitConfig& config) {
+  std::vector<double> off_axis;
+  for (const auto& [id, b] : frame.bearings) off_axis.push_back(b.head<2>().norm() / b.norm());
+  const double lever = std::max(quantile(off_axis, config.still_disparity_quantile), 1e-3);
+  return max_px / (config.pixels_per_radian * length * lever);
+}
+
 // Static initialization over the frames, when the images are still although the accelerometer shakes.
 std::optional<ImuInitState> stillImagesInitialize(const std::vector<ImuSample>& imu,
                                                   const std::vector<InitFrame>& frames, const BearingPairs& common,
@@ -214,16 +223,21 @@ std::optional<ImuInitState> stillImagesInitialize(const std::vector<ImuSample>& 
   const double enough = config.still_min_common_fraction * static_cast<double>(frames.back().bearings.size());
   if (common.size() < kMinCommonFeatures || static_cast<double>(common.size()) < enough) return std::nullopt;
   sc.max_acc_std = config.still_max_acc_std;
+  sc.max_gravity_error = std::max(sc.max_gravity_error, 3.0 * sc.acc_bias_sigma);
   sc.velocity_sigma = config.in_place_velocity_sigma;
   sc.velocity_change_sigma = std::sqrt(2.0) * config.in_place_velocity_sigma;
   return staticInitialize(imu, frames.back().t, sc, disparity_px);
 }
 
+struct RestInit {
+  std::optional<ImuInitState> state;  // nullopt: not at rest
+  bool in_place = false;
+};
+
 // Hand-off at the last frame if the device is at rest over the frames: static, images still, or in place.
-std::optional<ImuInitState> initializeAtRest(const std::vector<ImuSample>& imu, const std::vector<InitFrame>& frames,
-                                             const Sophus::SE3d& T_IC, const Eigen::Vector3d& gyro_bias,
-                                             const Eigen::Vector3d& acc_bias, const ImuNoise& noise,
-                                             const DynamicInitConfig& config, bool* in_place) {
+RestInit initializeAtRest(const std::vector<ImuSample>& imu, const std::vector<InitFrame>& frames,
+                          const Sophus::SE3d& T_IC, const Eigen::Vector3d& gyro_bias, const Eigen::Vector3d& acc_bias,
+                          const ImuNoise& noise, const DynamicInitConfig& config) {
   StaticInitConfig sc = config.static_init;
   sc.window = frames.back().t - frames.front().t;
   sc.noise = noise;
@@ -235,16 +249,14 @@ std::optional<ImuInitState> initializeAtRest(const std::vector<ImuSample>& imu, 
     const BearingPairs common = commonBearings(frames.front(), frames.back());
     if (!common.empty()) {
       const double disparity = disparityQuantile(common, config.still_disparity_quantile) * config.pixels_per_radian;
-      sc.residual_rotation_sigma = sc.max_disparity_px / (config.pixels_per_radian * sc.window);
+      sc.residual_rotation_sigma = hiddenRotationRate(frames.back(), sc.max_disparity_px, sc.window, config);
       st = staticInitialize(imu, frames.back().t, sc, disparity);
       if (!st) st = stillImagesInitialize(imu, frames, common, disparity, sc, config);
     }
   }
-  if (!st && config.try_in_place) {
-    st = inPlaceInitialize(imu, frames, T_IC, gyro_bias, acc_bias, noise, config);
-    *in_place = st.has_value();
-  }
-  return st;
+  if (st || !config.try_in_place) return {st, false};
+  st = inPlaceInitialize(imu, frames, T_IC, gyro_bias, acc_bias, noise, config);
+  return {st, st.has_value()};
 }
 
 }  // namespace
@@ -292,9 +304,8 @@ DynamicInitResult initializeDynamic(const std::vector<ImuSample>& imu, const std
     ++res.attempts;
     res.window = w;
     if (config.try_static) {
-      bool in_place = false;
-      const auto st = initializeAtRest(imu, lastFrames(win, std::min(w, config.static_init.window)), T_IC, gyro_bias,
-                                       acc_bias, noise, config, &in_place);
+      const auto [st, in_place] = initializeAtRest(imu, lastFrames(win, std::min(w, config.static_init.window)), T_IC,
+                                                   gyro_bias, acc_bias, noise, config);
       res.in_place = in_place;
       if (st) {
         res.ok = true;
