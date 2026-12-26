@@ -6,7 +6,7 @@ MH_01-05 and V1/V2_01-03, TUM-VI rooms, corridors and slides, the UZH-FPV Snapdr
 with ground truth, LaMAria R_01-03 on the undistorted pinhole export and on
 the raw fisheye) with the Stage 1b front-end tracks (cached by the Stage 1b
 gate), the Stage 1b initialization and the same noise inflation (IMU x4,
-2 px), without FEJ (the user's setting for the first test sweep, plan
+2 px; UZH-FPV: config/uzh_fpv_imu.yaml, not inflated), without FEJ (the user's setting for the first test sweep, plan
 Handover) and with it, then scores each trajectory with tools/msckf_eval
 (ATE after a position + yaw alignment, relative error).
 
@@ -61,7 +61,7 @@ def real_sequences(args: argparse.Namespace, report: GateReport) -> list[Sequenc
     return [
         *sequences.euroc(args.euroc),
         *on_disk(sequences.tumvi(args.tumvi), report, "TUM-VI"),
-        *sequences.converted("uzh", uzh),
+        *sequences.uzh_fpv(uzh),
         *sequences.converted("lamaria", present(lamaria, report, "LaMAria")),
         *sequences.lamaria_fisheye([d.parent for d in fisheye]),
     ]
@@ -78,7 +78,7 @@ def out_dir(out: Path, v: Variant) -> Path:
 def run_cmd(v: Variant, args: argparse.Namespace, d: Path) -> list:
     seq, fej = v
     cmd = [tool("msckf_run"), *seq.cam, "--tracks", sequences.tracks_csv(seq), "--imu-yaml", seq.imu_yaml,
-           "--gt", seq.gt, "--bias", seq.bias, *sequences.REAL_NOISE, "--out", d]  # fmt: skip
+           "--gt", seq.gt, "--bias", seq.bias, *seq.noise, "--out", d]  # fmt: skip
     cmd += [] if fej else ["--no-fej"]
     return cmd + (["--clones", args.clones] if args.clones is not None else [])
 

@@ -11,10 +11,10 @@ sequence once.
 """
 
 from concurrent.futures import Executor, Future
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from msckf_gates.common import FRONT_END_EUROC, FRONT_END_TUMVI, gate_out, run, tool
+from msckf_gates.common import FRONT_END_EUROC, FRONT_END_TUMVI, REPO, gate_out, run, tool
 
 EUROC_MH: list[str] = ["MH_01_easy", "MH_02_easy", "MH_03_medium", "MH_04_difficult", "MH_05_difficult"]
 EUROC_VICON: list[str] = ["V1_01_easy", "V1_02_medium", "V1_03_difficult", "V2_01_easy", "V2_02_medium",
@@ -36,6 +36,7 @@ UZH_FPV: list[str] = [
 # the control-point sequences' pGT has keyframes up to 1 s apart, too sparse
 # for velocity truth). All ten cost ~20 min of tracking per run.
 LAMARIA: list[str] = ["R_01_easy", "R_02_easy", "R_03_easy"]
+UZH_FPV_IMU: Path = REPO / "config" / "uzh_fpv_imu.yaml"
 # Real-data noise inflation, tuned by python/tune_init_noise.py on EuRoC
 # V1_01-03 and TUM-VI room2 (no gate uses them): IMU noise densities x4 and
 # 2 px bearings bring V1_02, V1_03 and room2 into their NEES bands (V1_01, slow
@@ -51,6 +52,7 @@ class Sequence:
     gt: Path  # EuRoC-format ground truth
     bias: str  # "gt": EuRoC's ground-truth biases as prior calibration, else "zero"
     imu_yaml: Path  # IMU noise densities
+    noise: tuple[str, ...] = tuple(REAL_NOISE)  # inflation of those densities, and the bearing noise
 
 
 def euroc(root: Path, names: list[str] = EUROC) -> list[Sequence]:
@@ -93,6 +95,12 @@ def converted(prefix: str, dirs: list[Path]) -> list[Sequence]:
                  d / "mav0" / "imu0" / "sensor.yaml")  # fmt: skip
         for d in dirs
     ]
+
+
+def uzh_fpv(dirs: list[Path]) -> list[Sequence]:
+    """Converted UZH-FPV flights with our IMU noise for them instead of the published one, not inflated."""
+    noise = ("--imu-noise-scale", "1", "--pixel-sigma", "2")
+    return [replace(s, imu_yaml=UZH_FPV_IMU, noise=noise) for s in converted("uzh", dirs)]
 
 
 def tracks_csv(seq: Sequence) -> Path:

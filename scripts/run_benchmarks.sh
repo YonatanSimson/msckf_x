@@ -14,11 +14,12 @@
 #
 # BENCHMARK: unit_tests stage0_reprojection stage1a_static_init stage1_tracker
 # stage1b_dynamic_init stage3_sim stage3_observability stage3_baselines
-# stage3_real basalt_flow_check tracker_compare (default: all, in this order;
+# stage3_real stage3_visloc basalt_flow_check tracker_compare (default: all, in this order;
 # stage1_tracker reads stage1a_static_init's output, stage3_real reads
 # stage1b_dynamic_init's tracks and stage3_baselines' measured ATEs from the
 # same run; stage3_baselines runs OpenVINS and sqrtVINS as binaries, about
-# real time per sequence). ROOT defaults to
+# real time per sequence; stage3_visloc runs a visloc-rs build and reads the ATEs
+# of both from the same run). ROOT defaults to
 # $MSCKF_BENCHMARK_ROOT or ~/benchmark; AprilGrid detections for
 # tracker_compare are cached in ROOT/cache/corners. Data comes from
 # scripts/data/fetch_*.sh. Exits non-zero if a benchmark fails or a score
@@ -34,14 +35,14 @@ while getopts "r:b:h" opt; do
   case "$opt" in
     r) root="$OPTARG" ;;
     b) baseline=(--baseline "$OPTARG") ;;
-    h) sed -n '2,23p' "$0"; exit 0 ;;
+    h) sed -n '2,24p' "$0"; exit 0 ;;
     *) exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
 benchmarks=("$@")
 all_benchmarks=(unit_tests stage0_reprojection stage1a_static_init stage1_tracker stage1b_dynamic_init stage3_sim
-  stage3_observability stage3_baselines stage3_real basalt_flow_check tracker_compare)
+  stage3_observability stage3_baselines stage3_real stage3_visloc basalt_flow_check tracker_compare)
 [ ${#benchmarks[@]} -eq 0 ] && benchmarks=("${all_benchmarks[@]}")
 
 run="$root/$(date +%Y-%m-%d_%H%M%S)"

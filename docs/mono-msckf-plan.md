@@ -35,9 +35,9 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 
 **Session 2026-12-26: the zero-velocity update was the main EuRoC gap.** Details and numbers: Stage 3 "Zero-velocity update: results". EuRoC went from 3.5x to 1.35x OpenVINS's published ATE, with no divergence, and FEJ no longer costs accuracy there. This supersedes, below: "V1_02 fails in the front end" (it was the stop at its start), "FEJ hurts on real data", and the 2026-10-19 sweep table. Next, in order:
 1. Initialization from zero biases: fixed for starts at rest (Stage 1b "Cold start"). Open: a cold start in motion, where the gyro bias must come from the images.
-2. UZH-FPV tracking (gyro-aided prediction). Results there flip between about 1 m and 1000 m on small filter changes.
+2. UZH-FPV: fixed by its IMU noise, not by tracking (Stage 3 "UZH-FPV: the IMU noise"). This supersedes, below, every claim that short tracks cause its divergences. Gyro-aided prediction is shelved until accuracy needs it. Open: recheck the x4 inflation on EuRoC, TUM-VI and LaMAria.
 3. The simulated cart still diverges, and the zero-velocity update does not fix it.
-4. Decide whether FEJ goes back on by default.
+4. FEJ stays off by default: with the start and the noise fixed it is level on EuRoC and worse on UZH-FPV.
 
 #### Previous handover (2026-10-19)
 
@@ -888,6 +888,31 @@ With the calibrated filter noise and zero prior biases, ZUPT on: ours 2.34x, 1 d
 - LaMAria and TUM-VI room1-2: unchanged, no stops.
 - TUM-VI corridors and slides (new): 0.1 to 5.6 m without FEJ; corridor3 diverges with FEJ.
 - Simulation: unchanged. The update never fires there, because 1 px of white noise alone gives 3 px of disparity. With the threshold at 4 px (`msckf_sim_eval --zupt-disparity 4`, 10 runs) the cart still diverges, so its cause is another one.
+
+### UZH-FPV: the IMU noise (2026-12-26)
+
+**Cause of the divergences.** The dataset's published densities are 0.05 rad/s/sqrt(Hz) and 0.1 m/s^2/sqrt(Hz), and we inflated them x4. At rest the 16 flights show 0.00007-0.00012 and 0.0009-0.0014 (`python/imu_rest_noise.py`, the quietest 2 s; it gives about EuRoC's published values on MH_05 and V1_03). With noise that large the filter hardly trusts the gyro, and its chi-square gate rejects almost nothing.
+
+**Others.** visloc-rs (MIT / Apache-2.0) uses 0.0025 / 0.025. OpenVINS's UZH configs use EuRoC's densities. visloc tracks with the same Basalt flow settings as ours, except 4 pyramid levels, and its recipe there does not turn on its gyro prediction: tracking was not the difference. Lower noise alone did not save visloc's mono runs (2 still diverged): it also holds still from the first frame until the IMU moves. We have the start from rest and the zero-velocity update for that.
+
+**Study** `python/msckf_gates/stage3_uzh_study.py [--fej]`, 16 flights, same tracks and filter. Diverged, then mean and worst ATE RMSE of the others (over different flights when some diverge):
+
+| IMU noise, bearing noise | no FEJ | FEJ |
+| --- | --- | --- |
+| published x4, 2 px (before) | 8, 4.96 / 15.80 m | 7, 3.25 / 9.62 m |
+| published, 2 px | 4, 0.55 / 0.98 m | 5, 0.79 / 1.87 m |
+| visloc's, 2 px (adopted) | 0, 0.35 / 0.71 m | 1, 0.46 / 1.46 m |
+| visloc's, 1 px | 1, 0.33 / 0.69 m | 0, 0.88 / 8.23 m |
+| OpenVINS's, 2 px | 0, 0.42 / 0.98 m | 0, 0.46 / 1.36 m |
+| OpenVINS's, 1.5 px | 0, 0.40 / 0.91 m | 1, 0.47 / 1.68 m |
+| visloc's, 2 px, 4 pyramid levels | 0, 0.35 / 0.73 m | 0, 0.44 / 0.81 m |
+
+**Decisions.**
+- Noise is set per dataset (`Sequence.noise`). UZH-FPV uses `config/uzh_fpv_imu.yaml`, not inflated.
+- Three pyramid levels stay: a fourth shortens the tracks (3.1 images against 3.8) and does not change the error.
+- FEJ stays off. With the adopted noise it loses indoor_45_4 and is clearly worse on indoor_45_12 and indoor_45_13.
+
+**Caveat.** visloc chose its values on these same flights, and so did we among the candidates: this is not an independent test.
 
 ### Error parameterization: FEJ vs right-invariant
 

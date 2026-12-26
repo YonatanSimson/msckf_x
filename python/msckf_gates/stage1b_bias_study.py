@@ -36,7 +36,7 @@ def run_variant(seq: Sequence, name: str, segment: float, out: Path) -> list[dic
     """The retry rows of one sequence."""
     d = out / f"{seq.name}_{name.replace(', ', '_').replace(' ', '-')}"
     run([tool("dynamic_init_eval"), "euroc", *seq.cam, "--gt", seq.gt, "--tracks", sequences.tracks_csv(seq),
-         "--imu-yaml", seq.imu_yaml, *sequences.REAL_NOISE, "--segment", segment, "--windows", "0.5",
+         "--imu-yaml", seq.imu_yaml, *seq.noise, "--segment", segment, "--windows", "0.5",
          *VARIANTS[name], "--out", d], log=f"{d}.log")  # fmt: skip
     return [r for r in read_csv(d / "runs.csv") if r["method"] == "retry"]
 

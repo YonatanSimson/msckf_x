@@ -169,7 +169,7 @@ def main():
         for f in futures:
             f.result()
         futures = [ex.submit(run, [de, "euroc", *q.cam, "--gt", q.gt, "--tracks", sequences.tracks_csv(q),
-                                   "--imu-yaml", q.imu_yaml, "--bias", q.bias, *sequences.REAL_NOISE,
+                                   "--imu-yaml", q.imu_yaml, "--bias", q.bias, *q.noise,
                                    *extra.get(q.name, []), "--out", out / q.name],
                              out / f"{q.name}.log")
                    for q in real]  # fmt: skip

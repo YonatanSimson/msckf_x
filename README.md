@@ -26,7 +26,7 @@ Each stage must pass a metric gate, on simulation and on real data, before the n
 - **Fast rotation:** calibration converges (0.5 mm, 0.007°, 0.014 ms), but position is inconsistent.
 - **FEJ:** the observability check passes (4 unobservable directions). FEJ still raises position NEES on fast rotation: it freezes the errors of the first seconds into the clones.
 
-**Real data (EuRoC, 11 sequences, mono):** no divergence, ATE 1.30x OpenVINS's published numbers (geometric mean) with the zero-velocity update, from zero biases or ground-truth ones (FEJ: 1.28x / 1.33x). UZH-FPV still diverges on 9 of 16 sequences (short feature tracks).
+**Real data (EuRoC, 11 sequences, mono):** no divergence, ATE 1.30x OpenVINS's published numbers (geometric mean) with the zero-velocity update, from zero biases or ground-truth ones (FEJ: 1.28x / 1.33x). UZH-FPV, 16 flights: no divergence, ATE 0.35 m on average and 0.71 m at worst, with its own IMU noise (`config/uzh_fpv_imu.yaml`) instead of the published one. FEJ is off in these gated runs: with it `indoor_45_4` and TUM-VI `corridor3` diverge.
 
 ## What's in it
 
@@ -68,6 +68,8 @@ scripts/run_benchmarks.sh          # dated run with manifest, compared against t
 Datasets used: EuRoC (all 11 sequences), TUM-VI (fisheye at about 195°), UZH-FPV (Snapdragon, `python/uzh_fpv_to_euroc.py`), LaMAria (Project Aria: the undistorted pinhole export, `python/lamaria_to_euroc.py`, and the raw Fisheye624 SLAM cameras, `python/lamaria_fisheye_to_euroc.py`), TartanAir, KITTI raw (diagnosis only), plus the built-in simulator for NEES, observability and calibration convergence.
 
 Baselines: OpenVINS and sqrtVINS run as unmodified binaries (`scripts/baselines/run_baseline.sh`, bags from `python/euroc_to_rosbag.py`, benchmark `stage3_baselines`) from clones under `~/work/non_commercial/`, a directory nothing in this repository reads code from; the published EuRoC numbers are in `python/msckf_gates/baselines.py`.
+
+visloc-rs (MIT / Apache-2.0, a Basalt port) runs from a clone in `~/work/visloc-rs` (`$MSCKF_VISLOC`), benchmark `stage3_visloc`: its documented mono recipes on EuRoC, TUM-VI and UZH-FPV, scored against its published ATEs and against ours. Build it with Rust: `cargo build --locked --profile release-rt --example basalt_euroc_vio_demo`.
 
 ## References
 

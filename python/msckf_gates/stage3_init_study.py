@@ -77,7 +77,7 @@ def run_variant(seq: Sequence, variant: Variant, options: list[str], out: Path) 
     """Runs the filter and scores it. Raises when a tool fails."""
     d = out / f"{seq.name}_{variant.label}"
     run([tool("msckf_run"), *seq.cam, "--tracks", sequences.tracks_csv(seq), "--imu-yaml", seq.imu_yaml, "--gt", seq.gt,
-         *sequences.REAL_NOISE, *variant.options, *options, "--out", d], log=f"{d}.log")  # fmt: skip
+         *seq.noise, *variant.options, *options, "--out", d], log=f"{d}.log")  # fmt: skip
     score_trajectory(seq, d)
     metrics = read_csv(d / "eval" / "metrics.csv")[0]
     limit = MAX_ATE_FRACTION * fnum(metrics["length_m"])
