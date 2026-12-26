@@ -41,6 +41,14 @@ namespace msckf {
 // still device has no parallax, so the dynamic steps cannot succeed there
 // (they refuse with "features"), and need not: at rest nothing is unknown
 // but the tilt.
+// Images still: idling motors shake a drone's accelerometer (up to 1.4 m/s^2
+// on EuRoC) while it stands on the ground. When the raw disparity is below
+// static_init.max_disparity_px, the images alone decide, up to
+// still_max_acc_std, and static initialization uses the vibrating samples.
+// This needs no gyro bias: the mean gyro gives it, with the rotation the
+// disparity limit leaves possible as its sigma. The in-place test below does
+// need it: an unknown bias of 0.08 rad/s (EuRoC) looks like 18 px of motion
+// in 0.5 s.
 // In place: a handheld device held "still" still rotates (TUM-VI room1
 // starts with 1-6 deg/s of hand wobble, 0.1-0.4 m/s^2 of tremor and 2-8 px
 // of raw disparity per 0.5 s, but 1-3 cm/s of translation), which fails both
@@ -72,10 +80,14 @@ struct DynamicInitConfig {
   // translation (sim cart, slow U-turns at 0.2-0.5 m/s: the median passed,
   // the 90th percentile does not).
   double still_disparity_quantile = 0.9;
+  double still_max_acc_std = 2.0;  // m/s^2, when the images are still
+  // Share of the last image's features the first one must have for the images
+  // to decide: a few tracks stuck on the lens are no evidence of a stop.
+  double still_min_common_fraction = 0.5;
   bool try_in_place = true;  // needs pixels_per_radian > 0
   double in_place_max_disparity_px = 1.0;
-  // Velocity sigma of the in-place hand-off (v = 0): the residual
-  // translation of a hand held in place (TUM-VI room1: 1-3 cm/s).
+  // Velocity sigma of the in-place and images-still hand-offs (v = 0): the
+  // residual translation of a hand held in place (TUM-VI room1: 1-3 cm/s).
   double in_place_velocity_sigma = 0.05;  // m/s
   double min_window = 0.5;  // s; 0.3 s monocular windows are unreliable (plan)
   double growth = 0.25;     // s added per retry (> 0)

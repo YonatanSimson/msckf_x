@@ -7,7 +7,8 @@ Runs tools/msckf_run on the EuRoC sequences with every combination of
 --noise sets the filter's noise in all of them: the initialization's inflated
 one (IMU x4, 2 px) or the calibrated densities and 1 px. --bias sets the prior biases our
 initialization starts from: "gt" (as every EuRoC gate: a prior calibration)
-tests its attitude and velocity only, "zero" the whole initialization. The
+tests its attitude and velocity only, "zero" the whole initialization, and
+"uncalibrated" the same with bias sigmas that admit an uncalibrated IMU. The
 tracks (cached by the Stage 1b gate) and the initialization's own noise never
 change, so each factor is seen alone.
 
@@ -36,6 +37,12 @@ from msckf_gates.stage3_real import MAX_ATE_FRACTION, score_trajectory
 NOISE: dict[str, list[str]] = {
     "inflated": [],
     "nominal": ["--filter-imu-noise-scale", "1", "--filter-pixel-sigma", "1"],
+}
+
+BIAS: dict[str, list[str]] = {
+    "gt": ["--bias", "gt"],
+    "zero": ["--bias", "zero"],
+    "uncalibrated": ["--bias", "zero", "--gyro-bias-sigma", "0.1", "--acc-bias-sigma", "0.1"],
 }
 
 
@@ -116,7 +123,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--euroc", type=Path, default=large_data_dir() / "euroc")
     ap.add_argument("--noise", choices=NOISE, default="inflated", help="the filter's noise")
-    ap.add_argument("--bias", choices=("gt", "zero"), default="gt", help="our initialization's prior biases")
+    ap.add_argument("--bias", choices=BIAS, default="gt", help="our initialization's prior biases")
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--out", help="gate_out subdirectory (default: stage3_init_study_<noise>_bias_<bias>)")
     args = ap.parse_args()
@@ -125,7 +132,7 @@ def main() -> int:
     report = GateReport(
         f"Stage 3 study: initialization, FEJ and ZUPT on EuRoC, {args.noise} filter noise, {args.bias} prior biases"
     )
-    options = ["--bias", args.bias, *NOISE[args.noise]]
+    options = [*BIAS[args.bias], *NOISE[args.noise]]
     seqs = sequences.euroc(args.euroc)
     jobs = list(itertools.product(seqs, VARIANTS))
     with ThreadPoolExecutor(max_workers=args.workers) as ex:

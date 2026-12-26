@@ -42,6 +42,17 @@ TEST(GroundTruthInit, HasNoErrorAgainstItsOwnTruth) {
   EXPECT_DOUBLE_EQ(error.acc_bias_mps2, 0.0);
 }
 
+TEST(BiasPrior, TakesOnlyTheRequestedBiasFromTheTruth) {
+  const BiasPrior prior = biasPrior("gyro-gt", {truthState(1.0)}, 0.5);
+
+  EXPECT_EQ(prior.gyro, truthState(1.0).bg);
+  EXPECT_EQ(prior.acc, Eigen::Vector3d::Zero());
+}
+
+TEST(BiasPrior, ZeroNeedsNoTruth) { EXPECT_EQ(biasPrior("zero", {}, 0.5).gyro, Eigen::Vector3d::Zero()); }
+
+TEST(BiasPrior, ThrowsOnAnUnknownKind) { EXPECT_THROW(biasPrior("half", {truthState(1.0)}, 0.5), std::invalid_argument); }
+
 TEST(InitStateError, IgnoresTheYawGauge) {
   ImuInitState estimate = groundTruthInit(truthState(1.0));
   const Sophus::SO3d yaw = Sophus::SO3d::rotZ(0.7);

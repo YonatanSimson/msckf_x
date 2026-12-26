@@ -101,7 +101,6 @@ std::optional<ImuInitState> staticInitialize(const std::vector<ImuSample>& imu, 
   s.t = t_end;
   s.nav.R_GI = attitudeFromUp(z);
   s.gyro_bias = w.gyro_mean;  // the earth's rotation (7e-5 rad/s) is ignored
-  s.acc_bias = config.acc_bias_prior;
 
   // Errors are true - estimate. With z_true = Exp(-dtheta) z = z + [z]x dtheta
   // and z_true - z = (I - z z^T)(f_true - f) / |f|, the tilt part of dtheta is
@@ -111,8 +110,13 @@ std::optional<ImuInitState> staticInitialize(const std::vector<ImuSample>& imu, 
   const double T = w.n * w.dt;  // window-averaged white noise has variance sigma^2 / T
   const Eigen::Matrix3d I3 = Eigen::Matrix3d::Identity();
   const Eigen::Matrix3d S = Sophus::SO3d::hat(z);
-  const Eigen::Matrix3d cov_acc_mean = (config.noise.acc_noise * config.noise.acc_noise / T) * I3;
-  const Eigen::Matrix3d cov_ba = config.acc_bias_sigma * config.acc_bias_sigma * I3;
+  const double var_acc_mean = (std::pow(config.noise.acc_noise, 2) + std::pow(config.velocity_change_sigma, 2) / T) / T;
+  const double var_ba = std::pow(config.acc_bias_sigma, 2);
+  const Eigen::Matrix3d cov_acc_mean = var_acc_mean * I3;
+  const Eigen::Matrix3d cov_ba = var_ba * I3;
+  // The norm of f measures b_a along z: |f| - g = z^T (b_a - prior) + noise.
+  const double gain = var_ba / (var_ba + var_acc_mean);
+  s.acc_bias = config.acc_bias_prior + gain * (f_norm - kGravity.norm()) * z;
 
   using namespace imu_err;
   Matrix15d& P = s.P;
@@ -128,9 +132,9 @@ std::optional<ImuInitState> staticInitialize(const std::vector<ImuSample>& imu, 
   // correlated, so leaving it out makes the joint covariance overconfident.
   const double walk_ba = config.noise.acc_bias_walk * config.noise.acc_bias_walk * T / 3.0;
   const double walk_bg = config.noise.gyro_bias_walk * config.noise.gyro_bias_walk * T / 3.0;
-  P.block<3, 3>(kBa, kBa) = cov_ba + walk_ba * I3;
+  P.block<3, 3>(kBa, kBa) = cov_ba - gain * var_ba * z * z.transpose() + walk_ba * I3;
   P.block<3, 3>(kBg, kBg) =
-      (config.noise.gyro_noise * config.noise.gyro_noise / T + walk_bg) * I3;
+      (config.noise.gyro_noise * config.noise.gyro_noise / T + walk_bg + std::pow(config.residual_rotation_sigma, 2)) * I3;
   P.block<3, 3>(kP, kP) = config.position_sigma * config.position_sigma * I3;
   P.block<3, 3>(kV, kV) = config.velocity_sigma * config.velocity_sigma * I3;
   return s;

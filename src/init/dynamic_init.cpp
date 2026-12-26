@@ -15,6 +15,8 @@ namespace msckf {
 
 namespace {
 
+constexpr size_t kMinCommonFeatures = 10;  // fewer are no evidence that the images are still
+
 // The `quantile` of x (0..1, nearest rank); x is reordered.
 double quantile(std::vector<double>& x, double q) {
   const size_t i = std::min(x.size() - 1, static_cast<size_t>(q * static_cast<double>(x.size())));
@@ -61,7 +63,7 @@ std::optional<ImuInitState> inPlaceInitialize(const std::vector<ImuSample>& imu,
     const Eigen::Vector3d p = R_CeCs * b0;
     d.push_back(std::atan2(p.cross(b1).norm(), p.dot(b1)) * config.pixels_per_radian);
   }
-  if (d.size() < 10) return std::nullopt;  // too few common features to judge
+  if (d.size() < kMinCommonFeatures) return std::nullopt;  // too few common features to judge
   const double disparity = quantile(d, config.still_disparity_quantile);
   if (disparity_px) *disparity_px = disparity;
   if (disparity > config.in_place_max_disparity_px) return std::nullopt;
@@ -193,6 +195,60 @@ bool passesScaleGate(const ImuInitState& state, const DynamicInitConfig& config,
   return sigma <= std::max(config.max_relative_velocity_sigma * state.nav.v_GI.norm(), config.min_velocity_sigma);
 }
 
+namespace {
+
+// The frames of the last `length` seconds (1 ms tolerance for timestamp jitter).
+std::vector<InitFrame> lastFrames(const std::vector<InitFrame>& frames, double length) {
+  std::vector<InitFrame> out;
+  for (const InitFrame& f : frames) {
+    if (f.t >= frames.back().t - length - 1e-3) out.push_back(f);
+  }
+  return out;
+}
+
+// Static initialization over the frames, when the images are still although the accelerometer shakes.
+std::optional<ImuInitState> stillImagesInitialize(const std::vector<ImuSample>& imu,
+                                                  const std::vector<InitFrame>& frames, const BearingPairs& common,
+                                                  double disparity_px, StaticInitConfig sc,
+                                                  const DynamicInitConfig& config) {
+  const double enough = config.still_min_common_fraction * static_cast<double>(frames.back().bearings.size());
+  if (common.size() < kMinCommonFeatures || static_cast<double>(common.size()) < enough) return std::nullopt;
+  sc.max_acc_std = config.still_max_acc_std;
+  sc.velocity_sigma = config.in_place_velocity_sigma;
+  sc.velocity_change_sigma = std::sqrt(2.0) * config.in_place_velocity_sigma;
+  return staticInitialize(imu, frames.back().t, sc, disparity_px);
+}
+
+// Hand-off at the last frame if the device is at rest over the frames: static, images still, or in place.
+std::optional<ImuInitState> initializeAtRest(const std::vector<ImuSample>& imu, const std::vector<InitFrame>& frames,
+                                             const Sophus::SE3d& T_IC, const Eigen::Vector3d& gyro_bias,
+                                             const Eigen::Vector3d& acc_bias, const ImuNoise& noise,
+                                             const DynamicInitConfig& config, bool* in_place) {
+  StaticInitConfig sc = config.static_init;
+  sc.window = frames.back().t - frames.front().t;
+  sc.noise = noise;
+  sc.acc_bias_prior = acc_bias;
+  std::optional<ImuInitState> st;
+  if (config.pixels_per_radian <= 0.0) {
+    st = staticInitialize(imu, frames.back().t, sc);
+  } else if (frames.size() >= 2) {
+    const BearingPairs common = commonBearings(frames.front(), frames.back());
+    if (!common.empty()) {
+      const double disparity = disparityQuantile(common, config.still_disparity_quantile) * config.pixels_per_radian;
+      sc.residual_rotation_sigma = sc.max_disparity_px / (config.pixels_per_radian * sc.window);
+      st = staticInitialize(imu, frames.back().t, sc, disparity);
+      if (!st) st = stillImagesInitialize(imu, frames, common, disparity, sc, config);
+    }
+  }
+  if (!st && config.try_in_place) {
+    st = inPlaceInitialize(imu, frames, T_IC, gyro_bias, acc_bias, noise, config);
+    *in_place = st.has_value();
+  }
+  return st;
+}
+
+}  // namespace
+
 DynamicInitResult initializeDynamic(const std::vector<ImuSample>& imu, const std::vector<InitFrame>& frames,
                                     double t_start, const Sophus::SE3d& T_IC, const Eigen::Vector3d& gyro_bias,
                                     const Eigen::Vector3d& acc_bias, const ImuNoise& noise,
@@ -236,28 +292,10 @@ DynamicInitResult initializeDynamic(const std::vector<ImuSample>& imu, const std
     ++res.attempts;
     res.window = w;
     if (config.try_static) {
-      StaticInitConfig sc = config.static_init;
-      sc.window = std::min(w, sc.window);
-      sc.noise = noise;
-      sc.acc_bias_prior = acc_bias;
-      std::vector<InitFrame> tail;
-      for (const InitFrame& f : win) {
-        if (f.t >= win.back().t - sc.window - 1e-3) tail.push_back(f);
-      }
-      std::optional<double> disparity;
-      if (config.pixels_per_radian > 0.0) {
-        const double d =
-            tail.size() < 2
-                ? -1.0
-                : disparityQuantile(commonBearings(tail.front(), tail.back()), config.still_disparity_quantile);
-        // No common feature over the window: no evidence of stillness.
-        disparity = d < 0.0 ? 1e9 : d * config.pixels_per_radian;
-      }
-      std::optional<ImuInitState> st = staticInitialize(imu, win.back().t, sc, disparity);
-      if (!st && config.try_in_place) {
-        st = inPlaceInitialize(imu, tail, T_IC, gyro_bias, acc_bias, noise, config);
-        res.in_place = st.has_value();
-      }
+      bool in_place = false;
+      const auto st = initializeAtRest(imu, lastFrames(win, std::min(w, config.static_init.window)), T_IC, gyro_bias,
+                                       acc_bias, noise, config, &in_place);
+      res.in_place = in_place;
       if (st) {
         res.ok = true;
         res.is_static = true;

@@ -132,6 +132,46 @@ DynamicInitResult run(const Data& d, const std::vector<ImuSample>& imu, double t
 }
 
 // IMU that starts after the window's first frame: refused, not thrown.
+// A drone standing with idling motors: 1 m/s^2 of vibration, a gyro bias of
+// EuRoC's size, and images shifting by drift_px over each 0.5 s.
+DynamicInitResult initializeVibrating(double drift_px, const Eigen::Vector3d& gyro_bias) {
+  std::vector<ImuSample> imu;
+  for (int k = 0; k <= 400; ++k) {
+    const double t = 0.005 * k;
+    imu.push_back({t, gyro_bias, -kGravity + Eigen::Vector3d(1.4 * std::sin(2.0 * M_PI * 40.0 * t), 0.0, 0.0)});
+  }
+  DynamicInitConfig cfg;
+  cfg.pixels_per_radian = 458.0;
+  cfg.max_window = cfg.min_window;
+  std::vector<InitFrame> frames;
+  for (int k = 0; k <= 20; ++k) {
+    InitFrame& f = frames.emplace_back();
+    f.t = 0.05 * k;
+    const double shift = drift_px / cfg.pixels_per_radian * f.t / 0.5;
+    for (int i = 0; i < 40; ++i) f.bearings.emplace_back(i, Eigen::Vector3d(0.02 * i - 0.4 + shift, 0.0, 1.0).normalized());
+  }
+  return initializeDynamic(imu, frames, 0.0, Sophus::SE3d(), Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                           ImuNoise{}, cfg);
+}
+
+TEST(DynamicInit, StillImagesGiveTheGyroBiasDespiteVibration) {
+  const Eigen::Vector3d gyro_bias(-0.002, 0.021, 0.077);
+
+  const DynamicInitResult r = initializeVibrating(0.2, gyro_bias);
+
+  ASSERT_TRUE(r.ok) << r.reason;
+  EXPECT_TRUE(r.is_static);
+  EXPECT_FALSE(r.in_place);
+  EXPECT_LT((r.refinement.state.gyro_bias - gyro_bias).norm(), 1e-9);
+  EXPECT_NEAR(std::sqrt(r.refinement.state.P(imu_err::kBg, imu_err::kBg)), 1.0 / (458.0 * 0.5), 5e-4);
+}
+
+TEST(DynamicInit, MovingImagesAreNotAStop) {
+  const DynamicInitResult r = initializeVibrating(5.0, Eigen::Vector3d(-0.002, 0.021, 0.077));
+
+  EXPECT_FALSE(r.is_static);
+}
+
 TEST(DynamicInit, RefusesWindowBeforeTheImu) {
   const Data d = handheld();
   std::vector<ImuSample> imu;

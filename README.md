@@ -26,7 +26,7 @@ Each stage must pass a metric gate, on simulation and on real data, before the n
 - **Fast rotation:** calibration converges (0.5 mm, 0.007°, 0.014 ms), but position is inconsistent.
 - **FEJ:** the observability check passes (4 unobservable directions). FEJ still raises position NEES on fast rotation: it freezes the errors of the first seconds into the clones.
 
-**Real data (EuRoC, 11 sequences, mono):** no divergence, ATE 1.35x OpenVINS's published numbers (geometric mean) with the zero-velocity update, starting from ground-truth biases; 1.62x from zero biases. UZH-FPV still diverges on 9 of 16 sequences (short feature tracks).
+**Real data (EuRoC, 11 sequences, mono):** no divergence, ATE 1.35x OpenVINS's published numbers (geometric mean) with the zero-velocity update, starting from ground-truth biases; 1.30x (FEJ 1.28x) from zero biases. UZH-FPV still diverges on 9 of 16 sequences (short feature tracks).
 
 ## What's in it
 

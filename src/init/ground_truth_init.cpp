@@ -41,6 +41,17 @@ ImuInitState groundTruthInit(const io::EurocState& truth) {
   return init;
 }
 
+BiasPrior biasPrior(const std::string& kind, const std::vector<io::EurocState>& states, double t) {
+  if (kind == "zero") return {};
+  const bool gyro = kind == "gt" || kind == "gyro-gt", acc = kind == "gt" || kind == "acc-gt";
+  if (!gyro && !acc) throw std::invalid_argument("unknown bias prior: " + kind);
+  const io::EurocState& truth = groundTruthAtOrAfter(states, t);
+  BiasPrior prior;
+  if (gyro) prior.gyro = truth.bg;
+  if (acc) prior.acc = truth.ba;
+  return prior;
+}
+
 InitStateError initStateError(const ImuInitState& estimate, const io::EurocState& truth) {
   const Eigen::Vector3d up_estimate = estimate.nav.R_GI.inverse() * Eigen::Vector3d::UnitZ();
   const Eigen::Vector3d up_truth = truth.R_GI.inverse() * Eigen::Vector3d::UnitZ();

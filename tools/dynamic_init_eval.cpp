@@ -5,13 +5,15 @@
 // computes the metrics from runs.csv.
 //
 //   dynamic_init_eval euroc --euroc DIR --cam camN [--camchain YAML] --gt GT.csv --tracks TRACKS.csv
-//                           [--imu-yaml YAML] [--bias gt|zero] --out DIR
+//                           [--imu-yaml YAML] [--bias gt|gyro-gt|acc-gt|zero] --out DIR
 //   dynamic_init_eval sim --scenario handheld|cart|fast_rotation [--seeds N] --out DIR
 //
 // --refine always|fallback|never: the retry pipeline's refinement policy
 // (InitRefinementPolicy); --linear-cov-scale: variance factor of the linear
 // hand-off. Each window also gets an "nr" row: the paper's no-refinement
 // variant (linear solution + linearHandoff covariance, scale gate).
+// --gyro-bias-sigma, --acc-bias-sigma: the retry pipeline's bias prior
+// (rad/s, m/s^2; default: the pipeline's, a prior calibration).
 // --restart S: after a failed retry, start the pipeline again every S s
 // until it succeeds ("restart" rows: window = time from the start to init).
 // euroc also writes trace.csv (TraceLog): per frame of every pipeline run,
@@ -61,6 +63,7 @@
 #include "msckf/imu/preintegration.h"
 #include "msckf/init/dynamic_init.h"
 #include "msckf/init/featureless_init.h"
+#include "msckf/init/ground_truth_init.h"
 #include "msckf/init/init_refinement.h"
 #include "msckf/io/euroc.h"
 #include "msckf/sim/scenarios.h"
@@ -103,6 +106,7 @@ struct Args {
   double imu_noise_scale = 1.0;  // multiplies the IMU noise densities (real-data inflation)
   double pixel_sigma = 1.0;      // px, bearing noise at the image centre
   InitRefinementPolicy refine = InitRefinementPolicy::kAlways;  // retry rows (--refine always|fallback|never)
+  std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // rad/s, m/s^2: prior (retry rows); default: the pipeline's
   double linear_covariance_scale = DynamicInitConfig{}.linear_covariance_scale;  // --linear-cov-scale
   bool triplets = FeaturelessInitConfig{}.triplet_scale;  // --triplets: add the relative-scale equations
   double triplet_weight = FeaturelessInitConfig{}.triplet_weight;               // --triplet-weight
@@ -476,6 +480,8 @@ void evaluateRetry(RunLog& log, TraceLog* trace, const std::string& seq, double 
   cfg.linear_covariance_scale = args.linear_covariance_scale;
   cfg.linear = lin_cfg;
   cfg.refinement.bearing_sigma = bearing_sigma;
+  if (args.gyro_bias_sigma) cfg.refinement.gyro_bias_sigma = *args.gyro_bias_sigma;
+  if (args.acc_bias_sigma) cfg.refinement.acc_bias_sigma = cfg.static_init.acc_bias_sigma = *args.acc_bias_sigma;
   cfg.pixels_per_radian = pixels_per_radian;
   // Stillness disparity limit: 1 px plus 3x the pixel noise. The simulator
   // draws independent noise per frame (sigma 1 px: two still frames differ by
@@ -551,9 +557,7 @@ int runEuroc(const Args& a) {
   // State ground truth (EuRoC layout: velocity and biases) when the file has
   // it: its velocity is the truth; pose-only files (TUM-VI) are differenced.
   const std::vector<io::EurocState> state = io::readEurocStates(a.gt);
-  const std::vector<io::EurocState> biases = a.bias == "gt" ? state : std::vector<io::EurocState>{};
-  if (a.bias == "gt" && biases.empty()) throw std::runtime_error("--bias gt needs EuRoC's state ground truth");
-  if (a.bias != "gt" && a.bias != "zero") throw std::invalid_argument("--bias " + a.bias);
+  if (a.bias != "zero" && state.empty()) throw std::runtime_error("--bias " + a.bias + " needs EuRoC's state ground truth");
 
   // Frames from the tracks: bearings unprojected from the raw pixels.
   std::vector<InitFrame> all;
@@ -631,15 +635,7 @@ int runEuroc(const Args& a) {
   };
   const double max_retry = DynamicInitConfig{}.max_window;
   for (double t0 = t_begin; t0 + max_retry < t_end; t0 += a.segment) {
-    Eigen::Vector3d bg = Eigen::Vector3d::Zero(), ba = Eigen::Vector3d::Zero();
-    if (!biases.empty()) {
-      const auto it = std::lower_bound(biases.begin(), biases.end(), t0,
-                                       [](const io::EurocState& b, double t) { return b.t < t; });
-      if (it != biases.end()) {
-        bg = it->bg;
-        ba = it->ba;
-      }
-    }
+    const auto [bg, ba] = biasPrior(a.bias, state, t0);
     for (double w : a.windows) {
       const std::vector<InitFrame> win = windowFrames(all, t0, w);
       if (win.size() < 2) continue;
@@ -749,6 +745,8 @@ int main(int argc, char** argv) {
       else if (arg == "--scenario") a.scenario = next();
       else if (arg == "--seeds") a.seeds = std::stoi(next());
       else if (arg == "--imu-noise-scale") a.imu_noise_scale = std::stod(next());
+      else if (arg == "--gyro-bias-sigma") a.gyro_bias_sigma = std::stod(next());
+      else if (arg == "--acc-bias-sigma") a.acc_bias_sigma = std::stod(next());
       else if (arg == "--pixel-sigma") a.pixel_sigma = std::stod(next());
       else if (arg == "--min-excitation") a.min_excitation = std::stod(next());  // linear step's accelerometer gate
       else if (arg == "--segment") a.segment = std::stod(next());

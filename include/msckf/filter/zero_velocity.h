@@ -18,10 +18,10 @@ struct ZeroVelocityOptions {
   double disparity_quantile = DynamicInitConfig{}.still_disparity_quantile;
   /// Share of the newest image's features that every image of the window must have: a few tracks stuck on the
   /// lens or on a repeating pattern are no evidence of a stop.
-  double min_common_fraction = 0.5;
+  double min_common_fraction = DynamicInitConfig{}.still_min_common_fraction;
   /// m/s^2. Loose, unlike the static initialization's 0.1: a drone's idling motors reach 1.4 on EuRoC while
   /// the images stand still.
-  double max_acc_std = 2.0;
+  double max_acc_std = DynamicInitConfig{}.still_max_acc_std;
   double velocity_sigma = 0.01;     ///< m/s, per axis: residual motion while the test calls it still
   /// m/s: a faster state refuses the update and propagates. A fixed bound, not a chi-square gate: a filter
   /// overconfident in a slightly wrong velocity would refuse every update of a stop, and never recover.

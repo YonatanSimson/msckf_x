@@ -3,6 +3,7 @@
 #include "msckf/init/imu_init_state.h"
 #include "msckf/io/euroc.h"
 
+#include <string>
 #include <vector>
 
 namespace msckf {
@@ -15,6 +16,17 @@ const io::EurocState& groundTruthAtOrAfter(const std::vector<io::EurocState>& st
 /// at the ground truth's own accuracy. Separates initialization errors from
 /// filter errors.
 ImuInitState groundTruthInit(const io::EurocState& truth);
+
+/// Prior biases for an initializer: "gt" both from the truth, "gyro-gt" / "acc-gt" only that one (the other
+/// zero, to see each one's effect), "zero" neither.
+struct BiasPrior {
+  Eigen::Vector3d gyro = Eigen::Vector3d::Zero();
+  Eigen::Vector3d acc = Eigen::Vector3d::Zero();
+};
+
+/// The prior biases of the given kind at time t; `states` may be empty for "zero".
+/// @throws std::invalid_argument for another kind, std::runtime_error without ground truth at or after t.
+BiasPrior biasPrior(const std::string& kind, const std::vector<io::EurocState>& states, double t);
 
 /// Errors of an initial state that do not depend on its free yaw and position.
 struct InitStateError {

@@ -150,6 +150,19 @@ TEST(StaticInit, ConsistentOverMonteCarlo) {
   EXPECT_LT(nees_bg, band3.upper);
 }
 
+TEST(StaticInit, EstimatesTheAccelerometerBiasAlongGravityOnly) {
+  SimConfig sc = imuOnlyConfig(1.5, 1);
+  sc.imu_noise_enabled = false;
+  sc.acc_bias0 = Eigen::Vector3d(0.05, 0.0, 0.1);  // level device: z is vertical
+  const SimData data = Simulator(sc, staticTrajectory(Sophus::SO3d(), 2.0), camera()).run();
+
+  const auto init = staticInitialize(data.imu, 1.2, StaticInitConfig{});
+
+  ASSERT_TRUE(init);
+  EXPECT_NEAR(init->acc_bias.z(), 0.1, 2e-3);
+  EXPECT_NEAR(init->acc_bias.x(), 0.0, 2e-3);
+}
+
 TEST(StaticInit, RejectsMotionAndDisparity) {
   StaticInitConfig cfg;
   // Handheld motion: the accelerometer test fails.

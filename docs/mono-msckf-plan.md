@@ -34,7 +34,7 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 ### Handover (2026-12-26)
 
 **Session 2026-12-26: the zero-velocity update was the main EuRoC gap.** Details and numbers: Stage 3 "Zero-velocity update: results". EuRoC went from 3.5x to 1.35x OpenVINS's published ATE, with no divergence, and FEJ no longer costs accuracy there. This supersedes, below: "V1_02 fails in the front end" (it was the stop at its start), "FEJ hurts on real data", and the 2026-10-19 sweep table. Next, in order:
-1. Initialization from zero biases: velocity sigma about 5x too small on MH_04 and V1_02. This is what still hurts FEJ.
+1. Initialization from zero biases: fixed for starts at rest (Stage 1b "Cold start"). Open: a cold start in motion, where the gyro bias must come from the images.
 2. UZH-FPV tracking (gyro-aided prediction). Results there flip between about 1 m and 1000 m on small filter changes.
 3. The simulated cart still diverges, and the zero-velocity update does not fix it.
 4. Decide whether FEJ goes back on by default.
@@ -570,6 +570,32 @@ Remaining gaps to sqrtVINS: (2) the paper's no-refinement variant: implemented, 
 Earlier result, all frames: EuRoC: 7 of 67 starts fail (excitation gate 3, too few usable features 3, no convergence 1). Its window scale misses 5 % in half the runs, tracking excitation: EuRoC's 1 s windows carry 1.1–1.8 m/s² of acceleration against 2.4 (TUM-VI) and 3.5 (sim), and the scale failures drop from 9/15 in the lowest excitation quartile to 3/15 in the highest. Mono scale is observable only through acceleration; the plan's answer is to retry with a longer window (step 3), not yet implemented.
 
 **Cart baseline.** sqrtVINS is the only initializer observed to work on the pushed cart, so it's the reference for cart data. Run it as an unmodified binary on the same segments and windows; it's LGPL-3.0, and its source stays closed under the clean-room rule (user: paper only). On cart data, the Stage 1 gate is matching its success rate.
+
+#### Cold start: the gyro bias (2026-12-26)
+
+**Cause.** EuRoC's gyro bias is 0.08 rad/s. The refinement's prior sigma is 0.005 rad/s (a prior calibration), so zero biases are 16 sigma off. Study `python/msckf_gates/stage1b_bias_study.py`: a start every 2 s on the 11 sequences, 641 starts, before the fix:
+
+| Prior biases | Gravity RMSE | Velocity RMSE | Velocity NEES (3 dof) |
+| --- | --- | --- | --- |
+| both from ground truth | 0.65 deg | 0.084 m/s | 3.8 |
+| gyro known, accelerometer zero | 1.48 deg | 0.098 m/s | 3.5 |
+| gyro zero, accelerometer known | 1.94 deg | 0.416 m/s | 14.6 |
+| both zero | 2.44 deg | 0.228 m/s | 14.0 |
+| both zero, gyro sigma 0.1 rad/s | 3.19 deg | 0.579 m/s | 3.7 |
+
+A wider gyro prior makes the start consistent, not accurate.
+
+**Fix: use the rest at the start.** 9 of the 11 sequences start at rest, but only two passed as static: idling motors shake the accelerometer above 0.1 m/s^2, and the in-place test needs the gyro bias. Decisions:
+- When the raw disparity is below 1 px, the images decide, up to 2 m/s^2 of accelerometer spread (the zero-velocity update's limits, now shared).
+- Gyro bias = mean gyro. Its sigma includes the rotation that 1 px allows over the window (2.2 mrad/s for 1 s).
+- Accelerometer bias: at rest only its component along gravity is observable (|f| - g). Every static start now estimates it. The horizontal components stay correlated with the tilt; the filter separates them once the device rotates.
+- This is outside the sqrtVINS paper, which takes the biases as known.
+
+**Result** (`stage3_init_study --bias zero`, ZUPT on, geometric mean ATE over OpenVINS's published): no FEJ 1.62x -> 1.30x, FEJ 2.28x (1 diverged) -> 1.28x (none). The ground-truth start gives 1.29x / 1.29x. Bias sigmas for an uncalibrated IMU (`--bias uncalibrated`) give the same ratios.
+
+**Open.**
+- MH_01 and MH_02 start in motion. Dynamic starts from zero biases are unchanged by this fix (NEES 14).
+- V1_01 has 0.55 m/s^2 of accelerometer bias, 5 sigma of the 0.1 prior: 2.6 deg of tilt error against a sigma of 1.2.
 
 ### Stage 1 metrics
 

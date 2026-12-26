@@ -2,6 +2,7 @@
 //
 //   msckf_run --euroc DIR --tracks tracks.csv --out DIR [--cam cam0] [--camchain YAML] [--imu-yaml YAML]
 //             [--gt CSV --bias zero|gt --init estimate|gt] [--imu-noise-scale K] [--pixel-sigma PX]
+//             [--gyro-bias-sigma RPS] [--acc-bias-sigma MPS2]
 //             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
 //
 // Sequences in EuRoC layout (EuRoC, TUM-VI, LaMAria and KITTI conversions)
@@ -11,6 +12,9 @@
 //
 // Biases: zero, or with --bias gt EuRoC's ground-truth biases at the start
 // (the initializer's "prior calibration"; the filter estimates them after).
+// --gyro-bias-sigma, --acc-bias-sigma: how far off those priors may be; the
+// default is a prior calibration's, too tight for zero biases on an
+// uncalibrated IMU (EuRoC's gyro bias is 0.08 rad/s).
 // With --init gt (diagnosis) the filter starts at EuRoC's ground-truth state
 // nearest after the time the initialization reached; run.csv then still has the
 // initialization's own errors. --filter-* give the filter its own noise; the
@@ -49,6 +53,7 @@ struct Args {
   std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt, bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
+  std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // rad/s, m/s^2; default: the initialization config's
   int clones = filter::MsckfOptions{}.max_clones;
   bool fej = true, zupt = true;
 };
@@ -137,6 +142,8 @@ Initialization initialize(const Sequence& s, const Args& a) {
   DynamicInitConfig cfg;
   cfg.pixels_per_radian = pixels_per_radian;
   cfg.refinement.bearing_sigma = a.pixel_sigma / pixels_per_radian;
+  if (a.gyro_bias_sigma) cfg.refinement.gyro_bias_sigma = *a.gyro_bias_sigma;
+  if (a.acc_bias_sigma) cfg.refinement.acc_bias_sigma = cfg.static_init.acc_bias_sigma = *a.acc_bias_sigma;
   const double t_end = std::min(frames.back().t, s.imu.back().t) - cfg.max_window;
   for (double t0 = std::max(frames.front().t, s.imu.front().t) + 0.5; t0 < t_end; t0 += kRetryStep) {
     const auto [bg, ba] = priorBiases(s, a, t0);
@@ -258,6 +265,8 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--pixel-sigma") a.pixel_sigma = std::stod(next());
     else if (arg == "--filter-imu-noise-scale") a.filter_imu_noise_scale = std::stod(next());
     else if (arg == "--filter-pixel-sigma") a.filter_pixel_sigma = std::stod(next());
+    else if (arg == "--gyro-bias-sigma") a.gyro_bias_sigma = std::stod(next());
+    else if (arg == "--acc-bias-sigma") a.acc_bias_sigma = std::stod(next());
     else if (arg == "--clones") a.clones = std::stoi(next());
     else if (arg == "--no-fej") a.fej = false;
     else if (arg == "--no-zupt") a.zupt = false;

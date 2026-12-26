@@ -35,6 +35,11 @@ struct StaticInitConfig {
   double yaw_sigma = 1e-3;       // rad
   double position_sigma = 1e-3;  // m
   double velocity_sigma = 1e-3;  // m/s
+
+  // Motion the stationarity test cannot exclude: a rotation rate goes into the
+  // gyro bias, a velocity change over the window into the mean specific force.
+  double residual_rotation_sigma = 0.0;  // rad/s, per axis
+  double velocity_change_sigma = 0.0;    // m/s, per axis
 };
 
 struct StationarityCheck {
@@ -53,7 +58,10 @@ StationarityCheck checkStationary(const std::vector<ImuSample>& imu, double t_en
 
 // Initial state at t_end from a stationary window: roll and pitch from the mean
 // specific force, yaw = 0 (the global x axis is the horizontal projection of
-// the IMU x axis), p = 0, v = 0, b_g = mean gyro, b_a = prior. The covariance
+// the IMU x axis), p = 0, v = 0, b_g = mean gyro. b_a: only its
+// component along gravity is observable at rest (the excess of the specific
+// force's norm over g), so the prior is updated along it; the horizontal
+// components stay at the prior, correlated with the tilt. The covariance
 // is the first-order propagation of the window's sensor noise and the
 // accelerometer bias prior, including the tilt / b_a correlation. Returns
 // nothing if the window is not stationary.
