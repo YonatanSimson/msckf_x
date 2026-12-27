@@ -94,10 +94,10 @@ def ate_or_lost(ate_m: float, length_m: float) -> float:
 
 def ate_of(metrics_csv: Path) -> float:
     """Position + yaw ATE of a system's scored run: NaN when absent or failed, infinite when lost."""
-    if not metrics_csv.exists():
+    rows = read_csv(metrics_csv) if metrics_csv.exists() else []
+    if not rows or rows[0]["error"]:
         return math.nan
-    m = read_csv(metrics_csv)[0]
-    return math.nan if m["error"] else ate_or_lost(fnum(m["ate_rmse_m"]), fnum(m["length_m"]))
+    return ate_or_lost(fnum(rows[0]["ate_rmse_m"]), fnum(rows[0]["length_m"]))
 
 
 def clear_run(d: Path, files: list[str]) -> None:

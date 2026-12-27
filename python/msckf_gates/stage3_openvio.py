@@ -9,7 +9,7 @@ SLAM landmarks and a landmark tracker, run unmodified on our sequences.
   and IV, monocular, SE(3) alignment) reports medians of 3 to 5 runs with
   slightly changed noise or tracker settings. --paper-runs makes those runs
   (msckf_gates.openvio_runs) and checks our medians; a single run can differ
-  from the median a lot and is only shown next to it.
+  from the median a lot and is not checked against it.
 
 EuRoC and TUM-VI run with OpenVIO's own configs. UZH-FPV has no published
 result and no config; msckf_gates.openvio_data derives one, untuned. EuRoC is
@@ -20,8 +20,8 @@ calibration biases, OpenVIO and OpenVINS none.
 --set estimator.max_landmarks=0; use another --out for it.
 
 Gated: no EuRoC or TUM-VI run fails or gets lost, every published sequence is
-scored and, with --paper-runs, its median ATE is reproduced within 10 % or
-1 cm, whichever is larger.
+scored and, with --paper-runs, no varied run fails and the median ATE is
+reproduced within 10 % or 1 cm, whichever is larger.
 """
 
 import argparse
@@ -45,7 +45,15 @@ from msckf_gates.comparison import (
     record_scores,
     stamped_poses,
 )
-from msckf_gates.openvio_runs import Run, image_times, openvio_dir, paper_variants, require_build, run_and_score
+from msckf_gates.openvio_runs import (
+    Run,
+    image_times,
+    openvio_dir,
+    paper_variants,
+    prepared,
+    require_build,
+    run_and_score,
+)
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_real import on_disk, present
 
@@ -68,7 +76,8 @@ PUBLISHED: dict[str, float] = {
 
 def start_s(seq: Sequence, out: Path) -> float:
     """Seconds from the first image to OpenVIO's first pose."""
-    return stamped_poses(out / seq.name / "est.txt")[0][0] - image_times(seq)[0]
+    with prepared(seq, out / seq.name / "prepare.log"):
+        return stamped_poses(out / seq.name / "est.txt")[0][0] - image_times(seq)[0]
 
 
 def whole_runs(seqs: list[Sequence], medians: dict[str, float], systems: list[System]) -> Comparison:
@@ -90,6 +99,7 @@ def paper_medians(report: GateReport, runs: list[Run], args: argparse.Namespace)
         if isinstance(result, str):
             report.note(f"OpenVIO {r.seq.name} with {' '.join(r.overrides)}: FAILED ({result})")
         ates.setdefault(r.seq.name, []).append(result.se3_m if isinstance(result, Scores) else math.inf)
+    report.check("paper runs failed", sum(isinstance(result, str) for result in results), "<=", 0)
     return {name: statistics.median(values) for name, values in ates.items()}
 
 
@@ -127,7 +137,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--baselines", type=Path, default=gate_out("stage3_baselines"), help="stage3_baselines output")
     ap.add_argument("--visloc", type=Path, default=gate_out("stage3_visloc"), help="stage3_visloc output")
     ap.add_argument("--msckf", type=Path, default=gate_out("stage3_real"), help="stage3_real output")
-    ap.add_argument("--out", default="stage3_openvio", help="gate_out subdirectory")
+    ap.add_argument("--out", default="stage3_openvio", help="gate_out subdirectory, for one process at a time")
     args = ap.parse_args()
     if args.set and args.paper_runs:
         ap.error("--paper-runs checks the released configs; it does not combine with --set")

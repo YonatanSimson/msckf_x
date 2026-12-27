@@ -5,13 +5,15 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from msckf_gates import sequences
+from msckf_gates import sequences, stage3_visloc
 from msckf_gates.stage3_visloc import (
     PUBLISHED,
     UZH_SUFFIX,
     recipe_of,
     require_complete,
+    run_visloc,
     write_config,
 )
 
@@ -67,6 +69,15 @@ class VislocRunCompleteness(unittest.TestCase):
     def test_run_without_a_summary_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(RuntimeError):
             require_complete(Path(tmp))
+
+    def test_failed_conversion_leaves_no_older_result(self) -> None:
+        seq = sequences.uzh_fpv([Path("/data/indoor_45_2_snapdragon_with_gt")])[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / seq.name / "eval").mkdir(parents=True)
+            with patch.object(stage3_visloc, "convert_uzh", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+                run_visloc(seq, Path(tmp), 1)
+
+            self.assertEqual(list((Path(tmp) / seq.name).iterdir()), [])
 
 
 if __name__ == "__main__":

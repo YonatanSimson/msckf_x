@@ -83,7 +83,7 @@ def is_prepared(seq: Sequence) -> bool:
 
 def rebuild(seq: Sequence, log: Path) -> None:
     """Links the sequence and has OpenVIO's own script write its text files; the marker is written last."""
-    marker = prepared_dir(seq).parent / "source.txt"
+    marker, source = prepared_dir(seq).parent / "source.txt", provenance(seq)
     marker.unlink(missing_ok=True)
     if prepared_dir(seq).exists():
         shutil.rmtree(prepared_dir(seq))  # our links and text files; rmtree does not follow links
@@ -91,7 +91,7 @@ def rebuild(seq: Sequence, log: Path) -> None:
     printed = run([sys.executable, script, link_dataset(seq)], log=log)
     if "skipped" in printed:
         raise RuntimeError(printed.strip())
-    marker.write_text(provenance(seq))
+    marker.write_text(source)
 
 
 @contextmanager
@@ -154,7 +154,7 @@ def run_openvio(r: Run) -> None:
 
 def run_and_score(r: Run, reuse: bool) -> Scores | str:
     """The run's scores, or why it failed. With reuse a trajectory made the same way is only scored."""
-    reused = reuse and (r.dir / "est.txt").exists()
+    reused = reuse and (r.dir / MADE_FROM).exists()  # written last: a killed run is made again
     try:
         r.dir.mkdir(parents=True, exist_ok=True)
         if not reused:

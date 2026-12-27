@@ -2,6 +2,7 @@
 
 import argparse
 import itertools
+import math
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -10,9 +11,18 @@ from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 from msckf_gates import openvio_data, openvio_runs, sequences, stage3_openvio
+from msckf_gates.common import GateReport
 from msckf_gates.comparison import Scores
 from msckf_gates.openvio_data import link_uzh_images, options, uzh_settings
-from msckf_gates.openvio_runs import Run, config_of, paper_variants, prepared, require_complete, require_same_origin
+from msckf_gates.openvio_runs import (
+    Run,
+    config_of,
+    paper_variants,
+    prepared,
+    require_complete,
+    require_same_origin,
+    run_and_score,
+)
 from msckf_gates.stage3_openvio import PUBLISHED
 
 CAMERA = {
@@ -132,6 +142,7 @@ class PreparedData(unittest.TestCase):
         self.script = self.patched(openvio_runs, "run", "")
         self.patched(openvio_data, "data_dir", self.tmp)
         self.patched(openvio_runs, "openvio_dir", self.tmp)
+        self.patched(openvio_runs, "git_version", "v1")
 
     def patched(self, module: ModuleType, name: str, value: object) -> MagicMock:
         patcher = patch.object(module, name, return_value=value)
@@ -196,8 +207,95 @@ class PreparedData(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.reuse(Run(self.sequence("b"), self.tmp / "out"))
 
+    def finished_run(self) -> Run:
+        """A run of a whose OpenVIO wrote one pose for one image, ready to be reused."""
+        r = Run(self.sequence("a"), self.tmp / "out")
+        self.patched(openvio_runs, "image_times", [0.0])
+        self.patched(openvio_runs, "score", Scores(0.1, 0.1, 90.0))
+        self.script.side_effect = self.openvio_writes_one_pose
+        self.assertIsInstance(run_and_score(r, reuse=False), Scores)
+        self.script.reset_mock()
+        return r
+
+    def openvio_writes_one_pose(self, cmd: list[str], log: Path) -> str:
+        if "odometry" in cmd:
+            log.write_text("images_with_state=1\n")
+            (log.parent / "est.txt").write_text("0.5 0 0 0 0 0 0 1\n")
+        return ""
+
+    def test_finished_run_is_only_scored_with_reuse(self) -> None:
+        r = self.finished_run()
+
+        self.assertIsInstance(run_and_score(r, reuse=True), Scores)
+        self.script.assert_not_called()
+
+    def test_run_of_another_build_or_config_is_refused(self) -> None:
+        for file in ("build/bin/vio", "config/euroc.yaml"):
+            with self.subTest(file):
+                r = self.finished_run()
+                (self.tmp / file).write_text(f"changed {file}")
+
+                self.assertIn("run without --reuse", str(run_and_score(r, reuse=True)))
+
+    def test_run_of_another_commit_is_refused(self) -> None:
+        r = self.finished_run()
+        self.patched(openvio_runs, "git_version", "v2")
+
+        self.assertIn("run without --reuse", str(run_and_score(r, reuse=True)))
+
+    def test_killed_run_is_made_again_with_reuse(self) -> None:
+        r = self.finished_run()
+        (r.dir / openvio_runs.MADE_FROM).unlink()
+
+        self.assertIsInstance(run_and_score(r, reuse=True), Scores)
+        self.script.assert_called_once()
+
+    def test_failed_rerun_leaves_no_older_result(self) -> None:
+        r = self.finished_run()
+        (r.dir / "eval").mkdir()
+        self.script.side_effect = RuntimeError("killed")
+
+        self.assertIn("killed", str(run_and_score(r, reuse=False)))
+        self.assertFalse((r.dir / "eval").exists() or (r.dir / "est.txt").exists())
+
+    def test_missing_dataset_is_a_failed_run(self) -> None:
+        result = run_and_score(Run(self.sequence("missing"), self.tmp / "out"), reuse=False)
+
+        self.assertIn("FileNotFoundError", str(result))
+
 
 class PaperMedians(unittest.TestCase):
+    ARGS = argparse.Namespace(workers=1, reuse=False, out="x", set=[], only="room1", paper_runs=True)
+
+    def test_unchanged_run_counts_and_is_not_made_again(self) -> None:
+        seq = sequences.tumvi(Path("/d"), ["room1"])[0]
+        with patch.object(stage3_openvio, "paper_variants", return_value=[("a",), ("b",)]):
+            runs = stage3_openvio.paper_runs([seq], self.ARGS)
+        with patch.object(stage3_openvio, "run_and_score", return_value=Scores(0.1, 0.1, 90.0)) as made:
+            stage3_openvio.paper_medians(MagicMock(), runs, self.ARGS)
+
+        self.assertEqual([r.overrides for r in runs], [(), ("a",), ("b",)])
+        self.assertEqual([call.args[1] for call in made.call_args_list], [True, False, False])
+
+    def test_median_far_from_the_paper_fails_the_gate(self) -> None:
+        seq, report = sequences.tumvi(Path("/d"), ["room1"])[0], GateReport("test")
+        with (
+            patch.object(stage3_openvio, "paper_variants", return_value=[("a",), ("b",)]),
+            patch.object(stage3_openvio, "run_and_score", return_value=Scores(0.5, 0.5, 90.0)),
+        ):
+            stage3_openvio.run_all(report, [seq], self.ARGS)
+
+        self.assertEqual([c.name for c in report.checks if not c.passed], ["documented ATEs not reproduced"])
+
+    def test_failed_common_span_leaves_the_other_sequences(self) -> None:
+        seqs = sequences.tumvi(Path("/d"), ["room1", "room2"])
+        systems = [stage3_openvio.System("OpenVIO", Path("/o"))]
+        with patch.object(stage3_openvio, "common_span_row", side_effect=[ValueError("bad stamp"), [0.1]]):
+            table = stage3_openvio.common_span(MagicMock(), seqs, systems)
+
+        self.assertTrue(math.isnan(table.rows[0][0]))
+        self.assertEqual(table.rows[1], [0.1])
+
     def test_failed_run_is_noted_and_counts_as_infinite(self) -> None:
         seq, report = sequences.euroc(Path("/d"), ["MH_01_easy"])[0], MagicMock()
         runs = [Run(seq, Path("/o"), (str(k),)) for k in range(3)]

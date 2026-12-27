@@ -102,6 +102,12 @@ class CommonSpan(unittest.TestCase):
 
         self.assertTrue(math.isnan(row[0]))
 
+    def test_metrics_file_cut_short_counts_as_no_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "metrics.csv").touch()
+
+            self.assertTrue(math.isnan(comparison.ate_of(Path(tmp) / "metrics.csv")))
+
     def test_empty_trajectory_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(RuntimeError):
             (Path(tmp) / "est.txt").touch()
