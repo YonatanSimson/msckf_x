@@ -1,6 +1,8 @@
 """Bookkeeping of the filter noise study."""
 
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,9 +10,11 @@ import numpy as np
 from msckf_gates.common import GateReport
 from msckf_gates.stage3_noise_study import (
     PRESENT,
+    Holds,
     Result,
-    Setting,
+    check_holds,
     mean_nees,
+    noise_setting,
     record_consistency,
     rejected_fraction,
     unique_jobs,
@@ -18,14 +22,14 @@ from msckf_gates.stage3_noise_study import (
 
 
 def result(diverged: bool, rejected: float) -> Result:
-    return Result(0.1, diverged, 0.03, rejected, 1.0, 1.0, 1.0)
+    return Result(0.1, diverged, 0.03, rejected, 1.0, 1.0, 1.0, Holds(0, 0, 0))
 
 
 class NoiseStudy(unittest.TestCase):
     def test_runs_a_sequence_of_two_datasets_once(self) -> None:
         room, corridor = SimpleNamespace(name="tumvi_room1"), SimpleNamespace(name="tumvi_corridor1")
 
-        jobs = unique_jobs([[room], [room, corridor]], [PRESENT, Setting(1.0, 1.0)])  # type: ignore[list-item]
+        jobs = unique_jobs([[room], [room, corridor]], [PRESENT, noise_setting(1.0, 1.0)])  # type: ignore[list-item]
 
         self.assertEqual(len(jobs), 4)
 
@@ -41,6 +45,14 @@ class NoiseStudy(unittest.TestCase):
         frames = [{"rejected_chi2": "1", "used": "9"}, {"rejected_chi2": "0", "used": "10"}]
 
         self.assertAlmostEqual(rejected_fraction(frames), 0.05)
+
+    def test_counts_only_the_images_held_while_moving(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            gt = Path(d) / "gt.csv"  # still for 1 s, then 1 m/s along x
+            gt.write_text("\n".join(f"{k * 10_000_000},{max(0.0, 0.01 * k - 1.0)},0,0" for k in range(301)))
+            frames = [{"t": t, "zero_velocity": z} for t, z in (("0.5", "1"), ("2.0", "1"), ("2.5", "0"))]
+
+            self.assertEqual(check_holds(frames, gt), Holds(total=2, checked=2, moving=1))
 
     def test_consistency_leaves_out_diverged_runs(self) -> None:
         report = GateReport("test")

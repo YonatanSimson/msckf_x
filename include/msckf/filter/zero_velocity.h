@@ -14,7 +14,14 @@ namespace msckf::filter {
 struct ZeroVelocityOptions {
   bool enabled = true;
   double window = 1.0;            ///< s, over which nothing may move
-  double max_disparity_px = 1.0;  ///< from the stop's first image and from every one of the window
+  /// Between the newest image and every one of the window. Loose: a drone idling on a table sees the wood 0.4 m
+  /// away move by up to 3 px for less than 1 mm.
+  /// The newest image may be half of it away from the stop's mean.
+  double max_shake_px = 3.0;
+  /// Motion that does not average out, over the time since the stop began: at most this to enter a stop, and
+  /// release_drift_px to stay in it (hysteresis). A shake averages out, a creep does not.
+  double max_drift_px = 0.7;
+  double release_drift_px = 1.0;
   double disparity_quantile = DynamicInitConfig{}.still_disparity_quantile;
   /// Share of the newest image's features that every image of the window must have: a few tracks stuck on the
   /// lens or on a repeating pattern are no evidence of a stop.
@@ -46,12 +53,17 @@ class StationarityDetector {
  private:
   bool imagesStill() const;
   bool enoughInCommon(const BearingPairs& common) const;
-  bool nothingMovedSince(const InitFrame& frame) const;
+  bool within(const InitFrame& frame, double limit_px) const;
+  void anchorStop();
+  void endStop();
+  double driftPx() const;
 
   ZeroVelocityOptions options_;
   double pixels_per_radian_;
   std::deque<InitFrame> frames_;
-  std::optional<InitFrame> stop_start_;  // first image of the current stop: bounds slow creep
+  std::optional<InitFrame> stop_start_;  // mean bearings over the stop's first half window, at its first image's time
+  double carried_drift_px_ = 0.0;  // of the current stop, before stop_start_ was last replaced
+  double drift_px_ = 0.0;          // of the current stop, in all
   bool images_still_ = false;
 };
 

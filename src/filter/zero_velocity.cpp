@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <map>
 #include <optional>
 #include <utility>
 
@@ -76,7 +78,7 @@ StillMeasurement linearizeStill(const FilterState& s, const MeanReading& mean, d
 }
 
 // Whether the readings since t0 continue those of the window [t_end - window, t_end]: a departure shows here
-// before the images have moved by max_disparity_px. Judged by the window's own spread, not by the state.
+// before the images have moved far enough. Judged by the window's own spread, not by the state.
 bool readingsContinue(const std::vector<ImuSample>& imu, double t_start, double t0, double t_end) {
   const std::optional<MeanReading> all = meanReading(imu, t_start, t_end, ImuNoise{});
   const std::optional<MeanReading> newest = meanReading(imu, t0, t_end, ImuNoise{});
@@ -84,6 +86,27 @@ bool readingsContinue(const std::vector<ImuSample>& imu, double t_start, double 
   const double root_ratio = std::sqrt((t_end - t_start) / (t_end - t0));  // sigma of the shorter mean
   return (newest->acc - all->acc).norm() <= kDepartureSigmas * root_ratio * std::max(all->acc_sigma, kMinAccSigma) &&
          (newest->gyro - all->gyro).norm() <= kDepartureSigmas * root_ratio * std::max(all->gyro_sigma, kMinGyroSigma);
+}
+
+// Mean bearing of every feature seen in all the images of [t0, t1], at time t0.
+InitFrame meanFrame(const std::deque<InitFrame>& frames, double t0, double t1) {
+  std::map<int64_t, std::pair<Eigen::Vector3d, int>> sums;
+  int images = 0;
+  for (const InitFrame& f : frames) {
+    if (f.t < t0 || f.t > t1) continue;
+    ++images;
+    for (const auto& [id, bearing] : f.bearings) {
+      auto& [sum, count] = sums.try_emplace(id, Eigen::Vector3d::Zero(), 0).first->second;
+      sum += bearing;
+      ++count;
+    }
+  }
+  InitFrame mean;
+  mean.t = t0;
+  for (const auto& [id, s] : sums) {
+    if (s.second == images) mean.bearings.emplace_back(id, s.first.normalized());
+  }
+  return mean;
 }
 
 }  // namespace
@@ -95,22 +118,46 @@ void StationarityDetector::addFrame(InitFrame frame) {
   frames_.push_back(std::move(frame));
   // The oldest image kept is the last one at or before the window's start.
   while (frames_.size() > 1 && frames_[1].t <= frames_.back().t - window()) frames_.pop_front();
-  images_still_ = imagesStill();
-  if (!images_still_) {
-    stop_start_.reset();
-  } else if (!stop_start_ || !enoughInCommon(commonBearings(*stop_start_, frames_.back()))) {
-    stop_start_ = frames_.front();  // a new stop, or its first image has lost its tracks
-  } else if (!nothingMovedSince(*stop_start_)) {
-    // Slow creep: too little to see within a window. Ask for a whole new window before the next stop.
-    images_still_ = false;
-    stop_start_.reset();
-    frames_.erase(frames_.begin(), frames_.end() - 1);
-  }
+  if (!imagesStill()) return endStop();
+  if (!stop_start_ || !enoughInCommon(commonBearings(*stop_start_, frames_.back()))) anchorStop();
+  if (!within(*stop_start_, options_.max_shake_px / 2.0)) return endStop();
+
+  const double drift = driftPx();
+  drift_px_ = carried_drift_px_ + drift;
+  const bool was_still = images_still_;
+  images_still_ = drift >= 0.0 && drift_px_ <= (was_still ? options_.release_drift_px : options_.max_drift_px);
+  if (images_still_) return;
+  // A creep. After a stop, ask for a whole new window before the next one.
+  if (was_still) frames_.erase(frames_.begin(), frames_.end() - 1);
+  endStop();
+}
+
+// Measures the drift from the window's first half on. A stop that goes on, its first features lost, keeps the
+// drift it had: otherwise a creep that keeps losing features would never add up.
+void StationarityDetector::anchorStop() {
+  carried_drift_px_ = drift_px_;
+  stop_start_ = meanFrame(frames_, frames_.front().t, frames_.front().t + window() / 2.0);
+}
+
+void StationarityDetector::endStop() {
+  images_still_ = false;
+  stop_start_.reset();
+  carried_drift_px_ = drift_px_ = 0.0;
 }
 
 bool StationarityDetector::imagesStill() const {
   if (frames_.front().t > frames_.back().t - window()) return false;
-  return std::all_of(frames_.begin(), frames_.end() - 1, [&](const InitFrame& f) { return nothingMovedSince(f); });
+  return std::all_of(frames_.begin(), frames_.end() - 1,
+                     [&](const InitFrame& f) { return within(f, options_.max_shake_px); });
+}
+
+// Displacement between the mean bearings of the stop's first half window and of the newest one, extended to the
+// whole time since the stop began: what a steady creep has moved by. Negative without common features.
+double StationarityDetector::driftPx() const {
+  const double half = window() / 2.0, elapsed = frames_.back().t - stop_start_->t;
+  const InitFrame newest = meanFrame(frames_, frames_.back().t - half, frames_.back().t);
+  const BearingPairs common = commonBearings(*stop_start_, newest);
+  return disparityQuantile(common, options_.disparity_quantile) * pixels_per_radian_ * elapsed / (elapsed - half);
 }
 
 bool StationarityDetector::isStationary(const std::vector<ImuSample>& imu, const Eigen::Vector3d& acc_bias) const {
@@ -129,10 +176,10 @@ bool StationarityDetector::enoughInCommon(const BearingPairs& common) const {
   return !common.empty() && static_cast<double>(common.size()) >= needed;
 }
 
-bool StationarityDetector::nothingMovedSince(const InitFrame& frame) const {
+bool StationarityDetector::within(const InitFrame& frame, double limit_px) const {
   const BearingPairs common = commonBearings(frame, frames_.back());
-  return enoughInCommon(common) && disparityQuantile(common, options_.disparity_quantile) * pixels_per_radian_ <=
-                                       options_.max_disparity_px;
+  return enoughInCommon(common) &&
+         disparityQuantile(common, options_.disparity_quantile) * pixels_per_radian_ <= limit_px;
 }
 
 bool zeroVelocityUpdate(FilterState& s, const std::vector<ImuSample>& imu, double t, const ImuNoise& noise,

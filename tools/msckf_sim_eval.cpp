@@ -4,7 +4,7 @@
 // noise seed r.
 //
 //   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car] [--runs N] [--duration S]
-//                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N] [--pixel-noise PX] [--zupt-disparity PX]
+//                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N] [--pixel-noise PX] [--zupt-shake PX]
 //                  [--min-parallax DEG] [--init-scale K]
 //                  [--depth-stats] [--oracle-jacobians] [--oracle-selection] [--filter-noise-scale K]
 //                  [--no-perturb] --out DIR
@@ -35,7 +35,7 @@ namespace {
 
 struct Args {
   // px. The simulated 1 px white noise alone spreads the disparity to about 3 px; the real tracker stays below 0.5.
-  double zupt_disparity_px = filter::ZeroVelocityOptions{}.max_disparity_px;
+  double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
   std::string scenario = "handheld", out = "msckf_sim_out";
   int runs = 20, clones = 11;
   double duration = 60.0, pixel_noise = -1.0, min_parallax_deg = filter::UpdateOptions{}.min_parallax_deg;
@@ -54,7 +54,7 @@ int run(const Args& a) {
   options.state.estimate_time_offset = a.time_offset;
   options.max_clones = a.clones;
   options.update.min_parallax_deg = a.min_parallax_deg;
-  options.zero_velocity.max_disparity_px = a.zupt_disparity_px;
+  options.zero_velocity.max_shake_px = a.zupt_shake_px;
 
   fs::create_directories(a.out);
   std::ofstream csv(fs::path(a.out) / "epochs.csv");
@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
       else if (arg == "--clones") a.clones = std::stoi(next());
       else if (arg == "--pixel-noise") a.pixel_noise = std::stod(next());
       else if (arg == "--min-parallax") a.min_parallax_deg = std::stod(next());
-      else if (arg == "--zupt-disparity") a.zupt_disparity_px = std::stod(next());
+      else if (arg == "--zupt-shake") a.zupt_shake_px = std::stod(next());
       else if (arg == "--filter-noise-scale") a.filter_noise_scale = std::stod(next());
       else if (arg == "--init-scale") a.init_scale = std::stod(next());
       else if (arg == "--depth-stats") a.depth_stats = true;

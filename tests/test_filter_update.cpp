@@ -237,6 +237,17 @@ TEST(FilterUpdate, ExactObservationsLeaveTruthUnchanged) {
   EXPECT_LT(fx.state.P.trace(), before.P.trace());
 }
 
+TEST(FilterUpdate, SkipsAFeatureWithoutEnoughBaseline) {
+  Fixture fx = makeFixture(true);
+  UpdateOptions options;
+  options.min_baseline_m = 100.0;
+
+  const UpdateStats stats = featureUpdate(fx.state, *camera(), {fx.track}, options);
+
+  EXPECT_EQ(stats.used, 0);
+  EXPECT_EQ(stats.rejected_triangulation, 1);
+}
+
 // One observation has no residual left after the nullspace projection
 // (2M - 3 < 0): skipped even when min_observations allows it.
 TEST(FilterUpdate, SingleObservationSkipped) {

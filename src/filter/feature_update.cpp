@@ -13,6 +13,17 @@
 
 namespace msckf::filter {
 
+namespace {
+
+// Largest distance from the first camera position to another one.
+double maxBaseline(const std::vector<Sophus::SE3d>& T_GC) {
+  double best = 0.0;
+  for (const Sophus::SE3d& T : T_GC) best = std::max(best, (T.translation() - T_GC.front().translation()).norm());
+  return best;
+}
+
+}  // namespace
+
 double chi2Quantile(double probability, int dof) {
   static std::mutex mutex;
   static std::map<std::pair<double, int>, double> cache;
@@ -125,7 +136,7 @@ UpdateStats featureUpdate(FilterState& s, const CameraModel& camera, const std::
       for (const Sophus::SE3d& T : T_GC) rays.push_back(p_true - T.translation());
       parallax = maxRayAngleDeg(rays);
     }
-    if (!ok || parallax < options.min_parallax_deg) {
+    if (!ok || parallax < options.min_parallax_deg || maxBaseline(T_GC) < options.min_baseline_m) {
       ++stats.rejected_triangulation;
       continue;
     }

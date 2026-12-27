@@ -32,20 +32,36 @@ std::vector<ImuSample> stillImu(double duration) {
   return imu;
 }
 
+// 20 features turned by a number of pixels, their ids from first_id on.
+InitFrame shiftedFrame(double t, double pixels, int64_t first_id = 0) {
+  InitFrame frame;
+  frame.t = t;
+  for (int64_t id = first_id; id < first_id + 20; ++id) {
+    const double angle = 0.02 * static_cast<double>(id) + pixels / kPixelsPerRadian;
+    frame.bearings.emplace_back(id, Eigen::Vector3d(std::sin(angle), 0.0, std::cos(angle)));
+  }
+  return frame;
+}
+
 // Images at 20 Hz over [0, duration]; the features turn by pixels_per_second.
 StationarityDetector detectorAfter(double duration, double pixels_per_second) {
   StationarityDetector detector(ZeroVelocityOptions{}, kPixelsPerRadian);
   for (int i = 0; i <= std::lround(duration * 20.0); ++i) {
-    InitFrame frame;
-    frame.t = i / 20.0;
-    const double shift = pixels_per_second * frame.t / kPixelsPerRadian;
-    for (int64_t id = 0; id < 20; ++id) {
-      const double angle = 0.02 * static_cast<double>(id) + shift;
-      frame.bearings.emplace_back(id, Eigen::Vector3d(std::sin(angle), 0.0, std::cos(angle)));
-    }
-    detector.addFrame(std::move(frame));
+    detector.addFrame(shiftedFrame(i / 20.0, pixels_per_second * i / 20.0));
   }
   return detector;
+}
+
+// How many of the 20 Hz images over [0, duration] count as still, the features creeping by pixels_per_second.
+int imagesHeld(double duration, double pixels_per_second) {
+  const std::vector<ImuSample> imu = stillImu(duration);
+  StationarityDetector detector(ZeroVelocityOptions{}, kPixelsPerRadian);
+  int held = 0;
+  for (int i = 0; i <= std::lround(duration * 20.0); ++i) {
+    detector.addFrame(shiftedFrame(i / 20.0, pixels_per_second * i / 20.0));
+    held += detector.isStationary(imu, kAccBias) ? 1 : 0;
+  }
+  return held;
 }
 
 FilterState stateAt(const NavState& nav, bool fej) {
@@ -107,6 +123,59 @@ TEST(StationarityDetector, RefusesTheFirstImageOfADeparture) {
   }
 
   EXPECT_FALSE(detectorAfter(2.0, 0.0).isStationary(imu, kAccBias));
+}
+
+// A drone idling on a table: the images swing by +-1.2 px at 3 Hz.
+TEST(StationarityDetector, AcceptsAShakeThatAveragesOut) {
+  StationarityDetector detector(ZeroVelocityOptions{}, kPixelsPerRadian);
+  for (int i = 0; i <= 40; ++i) detector.addFrame(shiftedFrame(i / 20.0, 1.2 * std::sin(2.0 * M_PI * 3.0 * i / 20.0)));
+
+  EXPECT_TRUE(detector.isStationary(stillImu(2.0), kAccBias));
+}
+
+TEST(StationarityDetector, RefusesAShakeBeyondItsLimit) {
+  StationarityDetector detector(ZeroVelocityOptions{}, kPixelsPerRadian);
+  for (int i = 0; i <= 40; ++i) detector.addFrame(shiftedFrame(i / 20.0, i % 2 == 0 ? 2.0 : -2.0));
+
+  EXPECT_FALSE(detector.isStationary(stillImu(2.0), kAccBias));
+}
+
+// A cart at 0.05 m/s in front of a scene 20 m away.
+TEST(StationarityDetector, NeverHoldsASlowCart) { EXPECT_EQ(imagesHeld(10.0, 1.15), 0); }
+
+// A creep that loses a feature every 0.1 s, so that none lasts longer than 2 s.
+TEST(StationarityDetector, BoundsCreepThatKeepsLosingFeatures) {
+  const std::vector<ImuSample> imu = stillImu(20.0);
+  StationarityDetector detector(ZeroVelocityOptions{}, kPixelsPerRadian);
+  int held = 0;
+  for (int i = 0; i <= 400; ++i) {
+    detector.addFrame(shiftedFrame(i / 20.0, 0.6 * i / 20.0, i / 2));
+    held += detector.isStationary(imu, kAccBias) ? 1 : 0;
+  }
+
+  EXPECT_LT(held, 401 / 2);
+}
+
+// Rest, then 0.6 m/s^2 in front of a scene 20 m away: 0.5 s after the start the images have moved by 1.7 px.
+TEST(StationarityDetector, ReleasesADepartureWithinHalfASecond) {
+  StationarityDetector detector = detectorAfter(3.0, 0.0);
+  for (int i = 1; i <= 10; ++i) detector.addFrame(shiftedFrame(3.0 + i / 20.0, 6.75 * std::pow(i / 20.0, 2)));
+
+  EXPECT_FALSE(detector.isStationary(stillImu(3.5), kAccBias));
+}
+
+// The same 0.6 px displacement extends to 1.2 px over a new window, and to 0.8 px over the longer stop.
+TEST(StationarityDetector, StaysInAStopItWouldNotEnter) {
+  const std::vector<ImuSample> imu = stillImu(4.0);
+  StationarityDetector stopped = detectorAfter(1.5, 0.0), arriving(ZeroVelocityOptions{}, kPixelsPerRadian);
+  for (int i = 0; i <= 10; ++i) arriving.addFrame(shiftedFrame(0.5 + i / 20.0, 0.0));
+  for (int i = 1; i <= 10; ++i) {
+    stopped.addFrame(shiftedFrame(1.5 + i / 20.0, 0.6));
+    arriving.addFrame(shiftedFrame(1.0 + i / 20.0, 0.6));
+  }
+
+  EXPECT_TRUE(stopped.isStationary(imu, kAccBias));
+  EXPECT_FALSE(arriving.isStationary(imu, kAccBias));
 }
 
 TEST(StationarityDetector, BoundsCreepTooSlowForOneWindow) {

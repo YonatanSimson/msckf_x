@@ -25,6 +25,7 @@ struct UpdateOptions {
   double pixel_noise = 1.0;        // px, per axis
   double chi2_probability = 0.95;  // gate on the projected residual
   double min_parallax_deg = 1.0;   // triangulation: largest angle between two rays
+  double min_baseline_m = 0.0;     // from the feature's first camera position to another one, as estimated
   int min_observations = 3;
   // Simulation diagnosis only: the true landmark position. Used features then
   // record their depth error (UpdateStats::depth_log_ratio); with

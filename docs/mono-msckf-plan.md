@@ -863,7 +863,7 @@ The same holds "in place" (user, 2026-10-11: no odometry while in place). A hand
 **Cause.** EuRoC's drone stands still early in most sequences (MH_01: 20 to 44 s). Without parallax no update ran, the IMU drifted by metres, and FEJ kept linearizing at the drifted clones. `python/drift_timeline.py` shows it per 5 s window.
 
 **Design.**
-- *Stop test:* every image of the last 1 s, and the first image of the stop, within 1 px of the newest (90th percentile), with at least half of its features in common. The accelerometer test is loose (2 m/s²): idling motors reach 1.4 m/s² on EuRoC. A jump in the newest IMU readings ends the stop.
+- *Stop test (replaced on 2026-12-27, see "Shake against creep"):* every image of the last 1 s, and the first image of the stop, within 1 px of the newest (90th percentile), with at least half of its features in common. The accelerometer test is loose (2 m/s²): idling motors reach 1.4 m/s² on EuRoC. A jump in the newest IMU readings ends the stop.
 - *Update:* the pose is held, not integrated. R_GIᵀ v = 0, mean gyro = b_g and mean acc = −R_GIᵀ g + b_a are measurements. Body-frame velocity keeps yaw unobservable under FEJ; v = 0 in G does not.
 - *Window:* no clone is added and tracks wait, so the baseline from before the stop survives.
 - *No χ² gate on v:* an overconfident filter refused every update of the MH_02 stop. A fixed 0.5 m/s bound replaces it. Known limit: a faster estimate, or a badly wrong b_a, can still refuse a real stop.
@@ -887,7 +887,28 @@ With the calibrated filter noise and zero prior biases, ZUPT on: ours 2.34x, 1 d
 - UZH-FPV: 9 of 16 diverge without FEJ (13 before), 6 with FEJ. Small filter changes move single sequences between about 1 m and 1000 m, so single results there mean little until the tracks last longer.
 - LaMAria and TUM-VI room1-2: unchanged, no stops.
 - TUM-VI corridors and slides (new): 0.1 to 5.6 m without FEJ; corridor3 diverges with FEJ.
-- Simulation: unchanged. The update never fires there, because 1 px of white noise alone gives 3 px of disparity. With the threshold at 4 px (`msckf_sim_eval --zupt-disparity 4`, 10 runs) the cart still diverges, so its cause is another one.
+- Simulation: unchanged. The update never fires there, because 1 px of white noise alone gives 3 px of disparity. With the threshold at 4 px (`msckf_sim_eval --zupt-disparity 4`, an option since replaced by `--zupt-shake`, 10 runs) the cart still diverges, so its cause is another one.
+
+#### Shake against creep: the averaged stop test (2026-12-27)
+
+**Cause of the MH_03 jump.** The drone idles on wooden planks about 0.4 m from the camera. Images shake by about 0.5 px (RMS), close features more than far ones, for less than 1 mm of motion. Some pair of images within 1 s then exceeded 1 px, the stop was refused, and the state drifted on the IMU alone for 1.75 s. At takeoff, 8 mm of motion gave 1.2 deg of true parallax. The 56 features used were good (1 outlier among the window's 148 tracks, `python/first_update_check.py`), but corrected a wrong state in one step: 0.4 m of position, 1 deg of tilt.
+
+**Design.** A shake averages out, a creep does not.
+- *Shake:* every image of the last 1 s within 3 px of the newest (90th percentile), and the newest within 1.5 px of the stop's mean, which catches a departure.
+- *Drift:* each feature's mean bearing over the newest 0.5 s against its mean over the first 0.5 s of the stop, extended to the whole time since the stop began. When the first features are lost, the drift so far is kept.
+- *Hysteresis (user):* a drift of 0.7 px at most enters a stop, 1 px at most stays in it. The old test used 1 px for both.
+
+**Result** (47 sequences, no FEJ, against the old test, `python/compare_studies.py`): ATE 1.00x on EuRoC, 0.99x on UZH-FPV. TUM-VI and LaMAria hold no image with either test, so they say nothing about it. No divergence. Largest tilt error in the 5 s after the first update: MH_03 3.93 to 0.55 deg, V2_02 2.20 to 0.82 deg. MH_03's position NEES per dof: 30.8 to 1.9.
+
+**Rejected.**
+- A plain 3 px limit: a cart at 0.05 m/s, 20 m from the scene, would count as still most of the time.
+- A first version of this test, 1 px to enter and 1.5 px to stay (review): it forgot the drift whenever half the features were lost, so a creep of 0.7 px/s was held almost without a break, and it released departures up to 0.35 s later than the old test.
+- A least baseline of 5 cm per feature, as visloc uses: 0.96x on TUM-VI but 1.04x on UZH-FPV (indoor_45_4: 0.36 to 0.54 m). Kept as an option (`--min-baseline`), off. Study: `python -m msckf_gates.stage3_start_study`.
+
+**Limits.**
+- The held images with ground truth (1230 on EuRoC, 27 on UZH-FPV) are true stops. Slow motion past a distant scene is covered by unit tests only.
+- A creep below 0.7 px/s (0.03 m/s at 20 m) is still held part of the time, as before.
+- The cold start still uses its own 1 px test on image pairs.
 
 ### UZH-FPV: the IMU noise (2026-12-26)
 
@@ -934,7 +955,7 @@ With the calibrated filter noise and zero prior biases, ZUPT on: ours 2.34x, 1 d
 - TUM-VI rooms: the ground truth jitters 0.17-0.31 deg from image to image against the estimate. Runs at x1 and x4 differ by 0.03-0.21 deg from each other in five of six rooms, and both by 0.28-0.47 deg from it.
 - V1_01: a constant body rotation explains most of 2.5 deg, the same at x1 and x4.
 - V2_01-03: a ground-truth vertical off by about 0.5-0.7 deg, similar in all three and at both noises.
-- Machine Hall (0.26-0.64 deg): not explained by constant offsets; the ground truth's own accuracy is unknown. In MH_03 the filter is at fault: the tilt error jumps from 0.2 to 1.2 deg within 0.25 s, around the first large feature update after the start from rest, reaches 3.8 deg a second later and then decays. **Open.**
+- Machine Hall (0.26-0.64 deg): not explained by constant offsets; the ground truth's own accuracy is unknown. In MH_03 the filter was at fault, fixed on 2026-12-27 ("Shake against creep").
 
 **Decision.** x4, 2 px stays. Of the settings tested it is the least inconsistent in yaw and position on EuRoC, not a consistent one; 1 px is more accurate on average but less consistent there.
 

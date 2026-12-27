@@ -56,6 +56,8 @@ namespace {
 
 struct Args {
   std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt;
+  double min_baseline_m = filter::UpdateOptions{}.min_baseline_m;
+  double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
   std::string bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
@@ -160,6 +162,8 @@ filter::MsckfOptions filterOptions(const Sequence& s, const Args& a) {
   options.max_clones = a.clones;
   options.state.fej = a.fej;
   options.zero_velocity.enabled = a.zupt;
+  options.zero_velocity.max_shake_px = a.zupt_shake_px;
+  options.update.min_baseline_m = a.min_baseline_m;
   options.update.pixel_noise = a.filter_pixel_sigma.value_or(a.pixel_sigma);
   return options;
 }
@@ -274,6 +278,8 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--gyro-bias-sigma") a.gyro_bias_sigma = std::stod(next());
     else if (arg == "--acc-bias-sigma") a.acc_bias_sigma = std::stod(next());
     else if (arg == "--clones") a.clones = std::stoi(next());
+    else if (arg == "--min-baseline") a.min_baseline_m = std::stod(next());
+    else if (arg == "--zupt-shake") a.zupt_shake_px = std::stod(next());
     else if (arg == "--no-fej") a.fej = false;
     else if (arg == "--no-zupt") a.zupt = false;
     else if (arg == "--out") a.out = next();
