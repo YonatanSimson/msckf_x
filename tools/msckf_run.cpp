@@ -4,6 +4,7 @@
 //             [--gt CSV --bias zero|gt|gyro-gt|acc-gt --init estimate|gt] [--imu-noise-scale K] [--pixel-sigma PX]
 //             [--gyro-bias-sigma RPS] [--acc-bias-sigma MPS2]
 //             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
+//             [--in-place]
 //
 // Sequences in EuRoC layout (EuRoC, TUM-VI, LaMAria and KITTI conversions)
 // with the front end's tracks (tracker_eval tracks). Initializes with the
@@ -15,6 +16,8 @@
 // --gyro-bias-sigma, --acc-bias-sigma: how far off those priors may be; the
 // default is a prior calibration's, too tight for zero biases on an
 // uncalibrated IMU (EuRoC's gyro bias is 0.08 rad/s).
+// --in-place: a device held in place but turning is a start, too; by default it waits until the device
+// stands still or moves, because without parallax the filter drifts on the IMU alone.
 // With --init gt (diagnosis) the filter starts at EuRoC's ground-truth state
 // nearest after the time the initialization reached; run.csv then still has the
 // initialization's own errors. --filter-* give the filter its own noise; the
@@ -63,7 +66,7 @@ struct Args {
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
   std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // rad/s, m/s^2; default: the initialization config's
   int clones = filter::MsckfOptions{}.max_clones;
-  bool fej = true, zupt = true;
+  bool fej = true, zupt = true, in_place = false;
 };
 
 struct Sequence {
@@ -143,6 +146,7 @@ Initialization initialize(const Sequence& s, const Args& a) {
   const double pixels_per_radian = pixelsPerRadian(*s.camera.model);
   DynamicInitConfig cfg;
   cfg.pixels_per_radian = pixels_per_radian;
+  cfg.try_in_place = a.in_place;
   cfg.refinement.bearing_sigma = a.pixel_sigma / pixels_per_radian;
   if (a.gyro_bias_sigma) cfg.refinement.gyro_bias_sigma = *a.gyro_bias_sigma;
   if (a.acc_bias_sigma) cfg.refinement.acc_bias_sigma = cfg.static_init.acc_bias_sigma = *a.acc_bias_sigma;
@@ -282,6 +286,7 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--zupt-shake") a.zupt_shake_px = std::stod(next());
     else if (arg == "--no-fej") a.fej = false;
     else if (arg == "--no-zupt") a.zupt = false;
+    else if (arg == "--in-place") a.in_place = true;
     else if (arg == "--out") a.out = next();
     else throw std::invalid_argument("unknown option " + arg);
   }

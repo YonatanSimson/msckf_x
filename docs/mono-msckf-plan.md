@@ -600,6 +600,35 @@ A wider gyro prior makes the start consistent, not accurate.
 - V1_01 has 0.55 m/s^2 of accelerometer bias, 11 sigma of the default 0.05 prior: 2.6 deg of tilt error against a sigma of 1.2 (1.4 with a 0.1 prior).
 - Disparity cannot see slow motion past a distant scene: 1 px in 0.5 s is 0.09 m/s at 20 m and 0.44 m/s at 100 m, against a claimed 0.05 m/s. Watch the outdoor static starts.
 
+#### In-place starts wait for motion (2026-12-27)
+
+**Rule for comparing systems (user):** when to start and how is part of the system. Systems are compared on the whole run from their own first pose, with the start time shown. Shared-time ATE is for diagnosis only.
+
+**Cause.** A handheld device that wobbles without translating started "in place" with v = 0. The hand-off was good. But no feature had parallax, and no zero-velocity update ran in the starts looked at, so the filter drifted on the IMU alone. TUM-VI corridor3 drifted by about 0.7 m, then one feature moved the state by 2.97 m.
+
+**Decision (user: rather start later and be more accurate over the whole trajectory).** `msckf_run` no longer starts in place; it waits until the device stands still or moves. `--in-place` brings the old behaviour back. The initializer's own default (`try_in_place`) is unchanged, so Stage 1b still tests it.
+
+**Result, whole runs** (`stage3_in_place_study`, no FEJ, waiting against in place; the study prints the inverse): TUM-VI 0.84x; EuRoC, UZH-FPV and LaMAria 1.00x. No divergence. room2 0.112 to 0.047 m, room4 0.091 to 0.054, corridor2 0.190 to 0.096, corridor3 0.546 to 0.376. The large errors stay (slides2 5.6 m, corridor1 1.7 m): they are drift, not the start.
+
+**Result, the start alone** (`stage3_start`, a start every 10 s, RMSE ATE over the first 10 s): TUM-VI 0.135 to 0.012 m; EuRoC 0.078 m and UZH-FPV 0.394 m, both unchanged. All 319 starts still succeed; 264 have ground truth to score (EuRoC 120, TUM-VI 96, UZH-FPV 48, none of its starts at rest). The TUM-VI gain comes from the 9 in-place starts, all at the beginning of a recording. The version that starts in place needs `-- --in-place`. The two versions are scored over different seconds when one starts later.
+
+**Same moments for every system** (`stage3_start_compare`, 74 random clips, in-place starts still on; good = started within 10 s and at most 0.1 m ATE over the next 10 s):
+
+| Good starts | msckf_x | OpenVIO | OpenVINS, moving start on | visloc | OpenVINS as shipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| EuRoC, still (20) | 20 | 15 | 16 | 17 | 13 |
+| EuRoC, moving (20) | 16 | 13 | 10 | 3 | 0 |
+| TUM-VI, still (14) | 13 | 14 | 12 | 14 | 9 |
+| TUM-VI, moving (20) | 20 | 20 | 16 | 13 | 0 |
+
+With waiting, msckf_x on the same clips: TUM-VI still 14 of 14, RMSE ATE 0.118 to 0.008 m, median wait 1.4 to 2.1 s; the other three groups keep their counts and errors. On EuRoC msckf_x gets ground-truth bias priors and visloc the calibration's, so TUM-VI is the fairer comparison. msckf_x also uses the whole recording's tracks, cut at the clip, so its first image has mature features; the others detect from scratch.
+
+**Rejected.** Looser bias priors: the starts got worse.
+
+**Open.**
+- UZH-FPV starts in mid-flight: 0.39 m, 3.3 deg of tilt, 1.04 m/s.
+- The zero-velocity update does not hold a device that turns in place. A rotation-compensated stop test would.
+
 ### Stage 1 metrics
 
 The protocol is adopted from sqrtVINS, so results compare directly with its published monocular numbers. Split each sequence into 10 s segments and, at each segment start, run initialization with windows of 0.1, 0.2, 0.3, 0.5, 0.75 and 1.0 s. A run succeeds only if all three hold:
@@ -909,6 +938,23 @@ With the calibrated filter noise and zero prior biases, ZUPT on: ours 2.34x, 1 d
 - The held images with ground truth (1230 on EuRoC, 27 on UZH-FPV) are true stops. Slow motion past a distant scene is covered by unit tests only.
 - A creep below 0.7 px/s (0.03 m/s at 20 m) is still held part of the time, as before.
 - The cold start still uses its own 1 px test on image pairs.
+
+### Window size (2026-12-27)
+
+`stage3_window_study`, no FEJ, ATE against 11 clones (in-place starts still on):
+
+| Clones | EuRoC | UZH-FPV | TUM-VI | LaMAria | ms per image, EuRoC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 11 | 1.00 | 1.00 | 1.00 | 1.00 | 2.5 |
+| 15 | 0.98 | 0.95 | 0.86 | 1.06 | 4.2 |
+| 20 | 0.92 | 0.91 | 1.02 | 1.07 | 7.1 |
+| 30 | 0.88 | 0.89 | 0.93 | 1.05 | 15.7 |
+
+- No run of 176 diverged. With FEJ 5 did; without counting those, UZH-FPV was 1.14 to 1.26x worse.
+- TUM-VI is erratic: room4 and slides1 jump at 20 clones. Part of its spread was the in-place start.
+- The yaw sigma shrinks with the window while the yaw error stays (EuRoC: 0.83 to 0.42 deg against about 0.7). Correlated track errors are suspected, not tested.
+
+**Decision.** 11 clones for now; 20 is the candidate. Long-lived landmarks look like the larger gain: without its landmarks OpenVIO's whole-run ATE is 3.3x on EuRoC, 2.1x on TUM-VI and 2.0x on UZH-FPV (geometric means).
 
 ### UZH-FPV: the IMU noise (2026-12-26)
 
