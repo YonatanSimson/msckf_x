@@ -28,6 +28,7 @@ add_library(msckf
   src/eval/report.cpp
   src/eval/timing.cpp
   src/eval/trajectory.cpp
+  src/eval/trajectory_nees.cpp
   src/geometry/triangulation.cpp
   src/filter/filter_state.cpp
   src/filter/propagator.cpp

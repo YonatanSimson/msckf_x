@@ -24,12 +24,16 @@
 //
 // Output in --out:
 //   est.txt     IMU pose per image (TUM format, IMU clock), for msckf_eval
-//   frames.csv  per image: features, used, rejections, rows, NIS, time, whether the zero-velocity update handled it
+//   frames.csv  per image: features, used, rejections, rows, NIS, time, whether the zero-velocity
+//               update handled it, and with --gt (yaw and position aligned at the start) the NEES
+//               of the orientation and position (3 dof each), tilt (2) and yaw (1), and the tilt
+//               and yaw errors
 //   run.csv     initialization time and kind, images processed, divergence, and with
 //               EuRoC's state ground truth the initialization's errors against it
 
 #include "msckf/calib/kalibr_io.h"
 #include "msckf/eval/trajectory.h"
+#include "msckf/eval/trajectory_nees.h"
 #include "msckf/filter/msckf.h"
 #include "msckf/init/dynamic_init.h"
 #include "msckf/init/ground_truth_init.h"
@@ -41,6 +45,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -50,7 +55,8 @@ using namespace msckf;
 namespace {
 
 struct Args {
-  std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt, bias = "zero", init = "estimate", out = "msckf_run_out";
+  std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt;
+  std::string bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
   std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // rad/s, m/s^2; default: the initialization config's
@@ -72,6 +78,8 @@ struct Initialization {
 };
 
 constexpr double kRetryStep = 0.5;   // s between initialization attempts
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+const eval::TrajectoryNeesSample kNoNees{{kNaN, kNaN, kNaN}, {kNaN, kNaN, kNaN, kNaN}};  // no ground truth
 constexpr double kMaxPosition = 1e4;  // m; beyond this the filter has diverged
 
 ImuNoise loadImuNoise(const Args& a) {
@@ -163,11 +171,13 @@ Eigen::Matrix<double, 7, 7> calibrationCovariance() {
   return sd.cwiseAbs2().asDiagonal();
 }
 
-void writeFrame(std::ostream& csv, double t, const filter::FrameResult& r) {
+void writeFrame(std::ostream& csv, double t, const filter::FrameResult& r, const eval::TrajectoryNeesSample& nees) {
   const filter::UpdateStats& u = r.update;
   csv << t << ',' << u.features << ',' << u.used << ',' << u.rejected_triangulation << ',' << u.rejected_chi2 << ','
       << u.rows << ',' << u.nis << ',' << r.time_ms << ','
-      << r.zero_velocity << '\n';
+      << r.zero_velocity << ',' << nees.pose.orientation << ',' << nees.pose.position << ',' << nees.attitude.tilt
+      << ',' << nees.attitude.yaw << ',' << nees.attitude.tilt_error * 180.0 / M_PI << ','
+      << nees.attitude.yaw_error * 180.0 / M_PI << '\n';
 }
 
 bool diverged(const filter::FilterState& s) {
@@ -181,7 +191,10 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
   filter::Msckf msckf(s.camera.model, init.state, T_IC.so3(), T_IC.translation(), 0.0, calibrationCovariance(),
                       filterOptions(s, a));
   std::ofstream csv(fs::path(a.out) / "frames.csv");
-  csv << "t,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms,zero_velocity\n" << std::setprecision(15);
+  csv << "t,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms,zero_velocity,"
+         "nees_ori,nees_pos,nees_tilt,nees_yaw,tilt_err_deg,yaw_err_deg\n"
+      << std::setprecision(15);
+  eval::TrajectoryNees nees(a.gt.empty() ? eval::Trajectory{} : eval::readEurocGroundTruth(a.gt));
   eval::Trajectory est;
   size_t imu_i = 0;
   int images = 0;
@@ -195,10 +208,11 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
     std::vector<filter::FeatureObservation> obs;
     for (const auto& [id, uv] : tf.uv) obs.push_back({id, uv});
     const filter::FrameResult result = msckf.addImage(tf.t, obs);
-    writeFrame(csv, tf.t, result);
+    const double t_pose = tf.t + msckf.state().t_d;
+    writeFrame(csv, tf.t, result, nees.evaluate(t_pose, result.T_GI, result.cov_pose).value_or(kNoNees));
     ++images;
     if ((div = diverged(msckf.state()))) break;
-    est.push_back({tf.t + msckf.state().t_d, result.T_GI});
+    est.push_back({t_pose, result.T_GI});
   }
   eval::writeTum((fs::path(a.out) / "est.txt").string(), est);
   return {images, div};

@@ -31,6 +31,19 @@ struct PoseNees {
 };
 PoseNees poseNees(const Sophus::SE3d& T_est, const Matrix6d& cov, const Sophus::SE3d& T_true);
 
+/// Attitude error split about gravity: the yaw is not observable and drifts, the tilt is.
+struct AttitudeNees {
+  double tilt = 0.0;        ///< 2 dof
+  double yaw = 0.0;         ///< 1 dof
+  double tilt_error = 0.0;  ///< rad
+  double yaw_error = 0.0;   ///< rad, signed
+};
+
+/// NEES of the global-frame attitude error (R_true = Exp(e) R_est), z being up.
+/// @param cov covariance of [dtheta, dp], dtheta in the body frame, as for poseNees.
+/// @return infinite NEES where the covariance is not positive definite.
+AttitudeNees attitudeNees(const Sophus::SE3d& T_est, const Matrix6d& cov, const Sophus::SE3d& T_true);
+
 // Averages NEES across Monte Carlo runs that share a time grid (same number of
 // epochs, e.g. one entry per camera frame).
 class MonteCarloNees {

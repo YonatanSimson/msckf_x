@@ -87,6 +87,15 @@ def write_imu_yaml(seq: Sequence, variant: Variant, path: Path) -> None:
     path.write_text("\n".join([*lines, *(f"{k}: {v}" for k, v in values.items())]) + "\n")
 
 
+def score_run(seq: Sequence, d: Path) -> Score:
+    """Scores the finished msckf_run output in d."""
+    score_trajectory(seq, d)
+    metrics = read_csv(d / "eval" / "metrics.csv")[0]
+    ate = fnum(metrics["ate_rmse_m"])
+    lost = read_csv(d / "run.csv")[0]["diverged"] == "1" or bool(metrics["error"])
+    return Score(ate, lost or not ate <= MAX_ATE_FRACTION * fnum(metrics["length_m"]))
+
+
 def run_variant(seq: Sequence, variant: Variant, options: list[str], out: Path) -> Score:
     d = out / f"{seq.name}_{variant.label}"
     d.mkdir(parents=True, exist_ok=True)
@@ -94,11 +103,7 @@ def run_variant(seq: Sequence, variant: Variant, options: list[str], out: Path) 
     run([tool("msckf_run"), *seq.cam, "--tracks", tracks_csv(seq, variant.levels, out), "--imu-yaml", d / "imu.yaml",
          "--imu-noise-scale", variant.scale, "--pixel-sigma", variant.pixels, *options, "--out", d],
         log=f"{d}.log")  # fmt: skip
-    score_trajectory(seq, d)
-    metrics = read_csv(d / "eval" / "metrics.csv")[0]
-    ate = fnum(metrics["ate_rmse_m"])
-    lost = read_csv(d / "run.csv")[0]["diverged"] == "1" or bool(metrics["error"])
-    return Score(ate, lost or not ate <= MAX_ATE_FRACTION * fnum(metrics["length_m"]))
+    return score_run(seq, d)
 
 
 def score_variant(seq: Sequence, variant: Variant, options: list[str], out: Path) -> Score | None:

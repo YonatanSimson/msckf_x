@@ -914,6 +914,30 @@ With the calibrated filter noise and zero prior biases, ZUPT on: ours 2.34x, 1 d
 
 **Caveat.** visloc chose its values on these same flights, and so did we among the candidates: this is not an independent test.
 
+### The x4 noise recheck: ATE, NIS, NEES (2026-12-26)
+
+**Study** `python/msckf_gates/stage3_noise_study.py` sweeps the filter's noise, initialization unchanged, no FEJ. ATE is the geometric mean over the present setting's. NEES is per degree of freedom, median over the sequences that did not diverge, yaw and position aligned at the first image (`eval::TrajectoryNees`, written by `msckf_run --gt`).
+
+| IMU, bearing noise | EuRoC ATE, diverged | EuRoC NEES yaw / position | TUM-VI rooms ATE | rooms NEES yaw / position |
+| --- | --- | --- | --- | --- |
+| x4, 2 px (present) | 1.00, 0 | 0.6 / 2.1 | 1.00 | 0.3 / 0.6 |
+| x4, 1 px | 0.92, 0 | 1.8 / 4.0 | 1.02 | 0.6 / 0.6 |
+| x2, 1 px | 0.96, 0 | 2.6 / 7.8 | 1.03 | 0.9 / 1.2 |
+| x1, 1 px | 1.55, 1 | 10.1 / 16.4 | 1.07 | 1.7 / 2.8 |
+
+- x4, 1 px on the other held-out sets: TUM-VI corridors and slides 0.72 (corridor2 and 3 get worse), LaMAria 0.87, fisheye 0.78. x6 and x8 are no better on EuRoC; 0.5 px diverges on two sequences.
+- The median NIS per row stays below 0.2 in every setting, so typical features fit far better than the noise claims. At x4, 0.5 px the gate still rejects 4 % of the features (median, 8 % at worst): a few are far worse than the rest.
+- The medians hide bad runs at x4, 2 px: MH_01 yaw 8.4; MH_03 position 31, V1_01 position 8.5.
+- FEJ does not reduce the attitude NEES on EuRoC, and raises the rooms' position NEES from 0.6 to 4.5 (x4, 2 px) and 14.7 (x4, 1 px).
+
+**Do not read the tilt NEES as filter consistency** (3 to 117 per degree of freedom): the ground truth's attitude is not accurate enough (`python/attitude_offset.py`).
+- TUM-VI rooms: the ground truth jitters 0.17-0.31 deg from image to image against the estimate. Runs at x1 and x4 differ by 0.03-0.21 deg from each other in five of six rooms, and both by 0.28-0.47 deg from it.
+- V1_01: a constant body rotation explains most of 2.5 deg, the same at x1 and x4.
+- V2_01-03: a ground-truth vertical off by about 0.5-0.7 deg, similar in all three and at both noises.
+- Machine Hall (0.26-0.64 deg): not explained by constant offsets; the ground truth's own accuracy is unknown. In MH_03 the filter is at fault: the tilt error jumps from 0.2 to 1.2 deg within 0.25 s, around the first large feature update after the start from rest, reaches 3.8 deg a second later and then decays. **Open.**
+
+**Decision.** x4, 2 px stays. Of the settings tested it is the least inconsistent in yaw and position on EuRoC, not a consistent one; 1 px is more accurate on average but less consistent there.
+
 ### Error parameterization: FEJ vs right-invariant
 
 The target is GNSS-denied or partially denied operation, so yaw and position stay unobservable for long stretches and consistency matters. Both error parameterizations are implemented behind the same interface: standard multiplicative error with FEJ, and right-invariant SE₂(3) error. Only Φ, the clone Jacobian, H and the reset differ; clones, nullspace projection and QR are shared. Keep whichever has the better NEES over long simulated runs; ATE decides only if both are consistent.

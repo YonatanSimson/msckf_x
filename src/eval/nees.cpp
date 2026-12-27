@@ -67,20 +67,37 @@ NeesBand neesBand95(int dof, int num_runs) {
   return {chiSquareQuantile(0.025, k) / n, chiSquareQuantile(0.975, k) / n};
 }
 
+namespace {
+// e^T P^-1 e, infinite if P is not positive definite.
+template <int N>
+double normalizedSquare(const Eigen::Matrix<double, N, 1>& e, const Eigen::Matrix<double, N, N>& P) {
+  const Eigen::LLT<Eigen::Matrix<double, N, N>> llt(P);
+  if (llt.info() != Eigen::Success) return std::numeric_limits<double>::infinity();
+  return e.dot(llt.solve(e));
+}
+}  // namespace
+
+AttitudeNees attitudeNees(const Sophus::SE3d& T_est, const Matrix6d& cov, const Sophus::SE3d& T_true) {
+  const Eigen::Matrix3d R = T_est.so3().matrix();
+  const Eigen::Vector3d e = (T_true.so3() * T_est.so3().inverse()).log();
+  const Eigen::Matrix3d P = R * cov.topLeftCorner<3, 3>() * R.transpose();
+  AttitudeNees out;
+  out.tilt = normalizedSquare<2>(e.head<2>(), P.topLeftCorner<2, 2>());
+  out.yaw = normalizedSquare<1>(e.tail<1>(), P.bottomRightCorner<1, 1>());
+  out.tilt_error = e.head<2>().norm();
+  out.yaw_error = e.z();
+  return out;
+}
+
 PoseNees poseNees(const Sophus::SE3d& T_est, const Matrix6d& cov, const Sophus::SE3d& T_true) {
   Eigen::Matrix<double, 6, 1> e;
   e.head<3>() = (T_est.so3().inverse() * T_true.so3()).log();
   e.tail<3>() = T_true.translation() - T_est.translation();
 
-  auto nees = [](const auto& err, const auto& P) {
-    const auto llt = P.llt();
-    if (llt.info() != Eigen::Success) return std::numeric_limits<double>::infinity();
-    return err.dot(llt.solve(err));
-  };
   PoseNees out;
-  out.pose = nees(e, cov);
-  out.orientation = nees(Eigen::Vector3d(e.head<3>()), Eigen::Matrix3d(cov.topLeftCorner<3, 3>()));
-  out.position = nees(Eigen::Vector3d(e.tail<3>()), Eigen::Matrix3d(cov.bottomRightCorner<3, 3>()));
+  out.pose = normalizedSquare<6>(e, cov);
+  out.orientation = normalizedSquare<3>(e.head<3>(), cov.topLeftCorner<3, 3>());
+  out.position = normalizedSquare<3>(e.tail<3>(), cov.bottomRightCorner<3, 3>());
   return out;
 }
 
