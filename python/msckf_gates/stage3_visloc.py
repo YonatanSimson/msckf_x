@@ -49,6 +49,8 @@ from msckf_gates.comparison import (
     System,
     ate_or_lost,
     check_reproduction,
+    check_scored,
+    clear_run,
     git_version,
     record_scores,
     score,
@@ -138,12 +140,11 @@ def write_config(recipe: Recipe, path: Path) -> None:
 
 
 def run_visloc(seq: Sequence, out: Path, threads: int) -> None:
-    if seq.name.startswith("uzh_"):
-        convert_uzh(seq, out)
     recipe, d = recipe_of(seq), out / seq.name
     d.mkdir(parents=True, exist_ok=True)
-    for stale in ("trajectory.tum", "summary.txt"):
-        (d / stale).unlink(missing_ok=True)
+    clear_run(d, ["trajectory.tum", "summary.txt"])
+    if seq.name.startswith("uzh_"):
+        convert_uzh(seq, out)
     write_config(recipe, d / "config.json")
     run([visloc_demo(), "--euroc-dir", recipe.dataset, "--calibration", recipe.calibration, "--config",
          d / "config.json", "--mono", *recipe.flags, "--threads", threads, "--no-trace", "--no-marg-data",
@@ -229,7 +230,9 @@ def main() -> int:
     for name, error in failures.items():
         report.note(f"visloc {name}: FAILED ({error})")
     report.check("visloc runs failed", len(failures), "<=", 0)
-    check_reproduction(report, scores, {n: ate for n, ate in PUBLISHED.items() if args.only in n})
+    published = {n: ate for n, ate in PUBLISHED.items() if args.only in n}
+    check_scored(report, scores, list(published))
+    check_reproduction(report, {n: s.se3_m for n, s in scores.items()}, published)
     record_scores(report, "visloc", scores)
     compared = comparison(seqs, scores, args)
     compared.note_ratios(

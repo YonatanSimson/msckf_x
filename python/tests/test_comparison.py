@@ -6,14 +6,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from msckf_gates import comparison
+from msckf_gates import comparison, sequences
 from msckf_gates.common import GateReport
 from msckf_gates.comparison import (
     Scores,
+    System,
     ate_of,
     cell,
     check_reproduction,
+    check_scored,
+    clear_run,
     common_span_ates,
+    common_span_row,
     geometric_mean_ratio,
     reproduced,
     stamped_poses,
@@ -58,7 +62,8 @@ class Reproduction(unittest.TestCase):
 
     def verdict(self, scores: dict[str, Scores], published: dict[str, float]) -> bool:
         report = GateReport("test")
-        check_reproduction(report, scores, published)
+        check_scored(report, scores, list(published))
+        check_reproduction(report, {n: s.se3_m for n, s in scores.items()}, published)
         return report.passed
 
     def test_passes_when_every_selected_sequence_is_reproduced(self) -> None:
@@ -77,7 +82,7 @@ class Reproduction(unittest.TestCase):
 class CommonSpan(unittest.TestCase):
     def test_trajectories_are_cut_to_the_time_all_of_them_cover(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(comparison, "evaluate") as evaluate:
-            evaluate.return_value = {"ate_rmse_m": "0.1"}
+            evaluate.return_value = {"ate_rmse_m": "0.1", "length_m": "50"}
             early, late = Path(tmp) / "early.txt", Path(tmp) / "late.txt"
             early.write_text("# t x\n" + "".join(f"{t} 0\n" for t in range(0, 8)))
             late.write_text("".join(f"{t} 0\n" for t in range(3, 12)))
@@ -86,6 +91,30 @@ class CommonSpan(unittest.TestCase):
             spans = [[t for t, _ in stamped_poses(Path(tmp) / "span" / i / "est.txt")] for i in "01"]
 
         self.assertEqual(spans, [[3, 4, 5, 6, 7]] * 2)
+
+    def test_metrics_without_their_trajectory_do_not_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            seq = sequences.euroc(Path("/d"))[0]
+            (Path(tmp) / seq.name / "eval").mkdir(parents=True)
+            (Path(tmp) / seq.name / "eval" / "metrics.csv").write_text("error,ate_rmse_m,length_m\n,0.1,90\n")
+
+            row = common_span_row([System("other", Path(tmp))], seq, Path(tmp) / "span")
+
+        self.assertTrue(math.isnan(row[0]))
+
+    def test_empty_trajectory_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(RuntimeError):
+            (Path(tmp) / "est.txt").touch()
+            common_span_ates([Path(tmp) / "est.txt"], Path("gt.csv"), Path(tmp) / "span")
+
+    def test_clearing_a_run_removes_its_scores(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "eval").mkdir()
+            (Path(tmp) / "est.txt").touch()
+
+            clear_run(Path(tmp), ["est.txt"])
+
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
 
 if __name__ == "__main__":

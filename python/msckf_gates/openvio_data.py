@@ -10,7 +10,9 @@ UZH-FPV starts from OpenVIO's TUM-VI config (the same lens model). The
 calibration is the dataset's, the IMU noise the one msckf_x uses
 (config/uzh_fpv_imu.yaml). Method settings change only where OpenVIO's docs
 say how: pixel values scale with the focal length, and a drone may start at
-rest, so the still / moving test is that of its drone config.
+rest, so the still / moving test, the landmark losses searched again and the
+missing depth limit of landmarks are those of its drone configs (euroc.yaml,
+panoair.yaml).
 """
 
 from pathlib import Path
@@ -60,6 +62,16 @@ def link_dataset(seq: Sequence) -> Path:
     return mav.parent
 
 
+def provenance(seq: Sequence) -> str:
+    """What the prepared folder depends on; it is rebuilt when this changes."""
+    source = euroc_dir(seq).resolve()
+    inputs = [source / "mav0" / "cam0" / "data.csv", source / "mav0" / "imu0" / "data.csv"]
+    lines = [str(source), *(f"{p.stat().st_size} {p.stat().st_mtime_ns}" for p in inputs)]
+    if seq.name.startswith("uzh_"):
+        lines.append(f"timeshift_cam_imu {uzh_calibration(seq)['timeshift_cam_imu']}")
+    return "\n".join(lines) + "\n"
+
+
 def uzh_settings(seq: Sequence) -> dict[str, object]:
     """OpenVIO options for a UZH-FPV flight, on top of its config/tum_vi.yaml."""
     camera, noise = uzh_calibration(seq), yaml.safe_load(UZH_FPV_IMU.read_text())
@@ -77,6 +89,8 @@ def uzh_settings(seq: Sequence) -> dict[str, object]:
         "feature_tracker.grid_cols": width // 64,
         "feature_tracker.grid_rows": -(-height // 64),
         "landmark_tracker.search_radius": round(5.0 * scale, 1),
+        "landmark_tracker.loss_reasons": 42,
+        "estimator.landmark_max_linearity": 0.0,
         "initializer.excitation_accel_std": 1.5,
         "initializer.max_still_disparity": round(10.0 * scale, 1),
         "initializer.rotation_compensated_disparity": 0,

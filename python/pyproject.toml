@@ -13,6 +13,7 @@ dependencies = [
   "opencv-python>=4.7",  # GUI build (Qt) so viz.py can open windows; needs cv2.aruco.ArucoDetector
   "matplotlib>=3.7",
   "pyyaml>=6",
+  "scipy>=1.11",  # attitude_offset.py
   "rerun-sdk==0.33.0",  # play_sim.py; the version projectaria-tools pins
   "projectaria-tools==2.3.0",  # LaMAria VRS recordings (fisheye export, Fisheye624 fixture)
   "rosbags>=0.10",  # euroc_to_rosbag.py: bags for the baseline binaries, no ROS needed
@@ -33,6 +34,7 @@ gate-stage3-real = "msckf_gates.stage3_real:main"
 gate-stage3-init-study = "msckf_gates.stage3_init_study:main"
 gate-stage3-baselines = "msckf_gates.stage3_baselines:main"
 gate-stage3-visloc = "msckf_gates.stage3_visloc:main"
+gate-stage3-openvio = "msckf_gates.stage3_openvio:main"
 tracker-sweep = "tracker_sweep:main"
 tracker-compare = "tracker_compare:main"
 benchmark-compare = "benchmark_compare:main"

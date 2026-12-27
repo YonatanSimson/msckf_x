@@ -7,6 +7,7 @@ paths; common_span_ates scores them over the time all of them ran.
 """
 
 import math
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,7 +57,8 @@ class System:
         return self.root / f"{seq.name}{self.suffix}"
 
     def ate(self, seq: Sequence) -> float:
-        return ate_of(self.run_dir(seq) / "eval" / "metrics.csv")
+        est = self.run_dir(seq) / self.trajectory
+        return ate_of(est.parent / "eval" / "metrics.csv") if est.exists() else math.nan
 
 
 @dataclass(frozen=True)
@@ -98,6 +100,14 @@ def ate_of(metrics_csv: Path) -> float:
     return math.nan if m["error"] else ate_or_lost(fnum(m["ate_rmse_m"]), fnum(m["length_m"]))
 
 
+def clear_run(d: Path, files: list[str]) -> None:
+    """Removes a run's outputs and scores from d, so that a failed rerun leaves no older result."""
+    for name in files:
+        (d / name).unlink(missing_ok=True)
+    for scores in ("eval", "eval_se3"):
+        shutil.rmtree(d / scores, ignore_errors=True)
+
+
 def evaluate(est: Path, ref: Reference, out: Path) -> dict[str, str]:
     """The msckf_eval metrics of est."""
     run([tool("msckf_eval"), "--gt", ref.gt, "--gt-format", ref.gt_format, "--est", est, "--align", ref.align,
@@ -134,15 +144,18 @@ def stamped_poses(est: Path) -> list[tuple[float, str]]:
 
 
 def common_span_ates(estimates: list[Path], gt: Path, out: Path) -> list[float]:
-    """Position + yaw ATE of each trajectory over the time all of them cover."""
+    """Position + yaw ATE of each trajectory over the time all of them cover, infinite when lost there."""
     poses = [stamped_poses(est) for est in estimates]
+    if not all(poses):
+        raise RuntimeError(f"empty trajectory among {', '.join(map(str, estimates))}")
     start, end = max(p[0][0] for p in poses), min(p[-1][0] for p in poses)
     ates = []
     for i, trajectory in enumerate(poses):
         d = out / str(i)
         d.mkdir(parents=True, exist_ok=True)
         (d / "est.txt").write_text("\n".join(line for t, line in trajectory if start <= t <= end) + "\n")
-        ates.append(fnum(evaluate(d / "est.txt", Reference(gt, "euroc", "posyaw"), d / "eval")["ate_rmse_m"]))
+        m = evaluate(d / "est.txt", Reference(gt, "euroc", "posyaw"), d / "eval")
+        ates.append(ate_or_lost(fnum(m["ate_rmse_m"]), fnum(m["length_m"])))
     return ates
 
 
@@ -161,16 +174,20 @@ def reproduced(ours: float, published: float) -> bool:
     return abs(ours - published) <= max(ABSOLUTE_TOLERANCE_M, RELATIVE_TOLERANCE * published)
 
 
-def check_reproduction(report: GateReport, scores: dict[str, Scores], published: dict[str, float]) -> None:
-    """Gates that something ran, and that every published sequence was scored within tolerance of its ATE."""
-    missing = [n for n in published if n not in scores]
-    off = [n for n, ate in published.items() if n in scores and not reproduced(scores[n].se3_m, ate)]
+def check_scored(report: GateReport, scores: dict[str, Scores], expected: list[str]) -> None:
+    """Gates that something ran, and that every expected sequence was scored."""
+    missing = [n for n in expected if n not in scores]
     for n in missing:
         report.note(f"not scored: {n}")
-    for n in off:
-        report.note(f"not reproduced: {n}, published {published[n]:.3f} m, here {scores[n].se3_m:.3f} m")
     report.check("runs scored", len(scores), ">=", 1)
     report.check("documented sequences not scored", len(missing), "<=", 0)
+
+
+def check_reproduction(report: GateReport, ates: dict[str, float], published: dict[str, float]) -> None:
+    """Gates the SE(3) ATEs against the published ones; sequences without an ATE are check_scored's."""
+    off = [n for n, ate in published.items() if n in ates and not reproduced(ates[n], ate)]
+    for n in off:
+        report.note(f"not reproduced: {n}, published {published[n]:.3f} m, here {ates[n]:.3f} m")
     report.check("documented ATEs not reproduced", len(off), "<=", 0)
 
 
