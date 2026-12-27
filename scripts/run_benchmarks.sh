@@ -15,12 +15,14 @@
 # BENCHMARK: unit_tests stage0_reprojection stage1a_static_init stage1_tracker
 # stage1b_dynamic_init stage3_sim stage3_observability stage3_baselines
 # stage3_real stage3_visloc stage3_openvio basalt_flow_check tracker_compare
-# (default: all, in this order;
+# hilti2026_data (default: all but hilti2026_data, in this order;
 # stage1_tracker reads stage1a_static_init's output, stage3_real reads
 # stage1b_dynamic_init's tracks and stage3_baselines' measured ATEs from the
 # same run; stage3_baselines runs OpenVINS and sqrtVINS as binaries, about
 # real time per sequence; stage3_visloc and stage3_openvio run a build of that
-# system and read the ATEs of the others from the same run). ROOT defaults to
+# system and read the ATEs of the others from the same run;
+# hilti2026_data runs COLMAP on the fetched Hilti 2026 run, about 15 min, and
+# only by name: its COLMAP trajectory check fails). ROOT defaults to
 # $MSCKF_BENCHMARK_ROOT or ~/benchmark; AprilGrid detections for
 # tracker_compare are cached in ROOT/cache/corners. Data comes from
 # scripts/data/fetch_*.sh. Exits non-zero if a benchmark fails or a score
@@ -36,7 +38,7 @@ while getopts "r:b:h" opt; do
   case "$opt" in
     r) root="$OPTARG" ;;
     b) baseline=(--baseline "$OPTARG") ;;
-    h) sed -n '2,27p' "$0"; exit 0 ;;
+    h) sed -n '2,29p' "$0"; exit 0 ;;
     *) exit 2 ;;
   esac
 done

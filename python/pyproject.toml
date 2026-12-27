@@ -16,7 +16,7 @@ dependencies = [
   "scipy>=1.11",  # attitude_offset.py
   "rerun-sdk==0.33.0",  # play_sim.py; the version projectaria-tools pins
   "projectaria-tools==2.3.0",  # LaMAria VRS recordings (fisheye export, Fisheye624 fixture)
-  "rosbags>=0.10",  # euroc_to_rosbag.py: bags for the baseline binaries, no ROS needed
+  "rosbags>=0.10",  # euroc_to_rosbag.py (baseline bags) and hilti2026_to_euroc.py (ROS 2 bags), no ROS needed
 ]
 
 [project.optional-dependencies]
@@ -48,9 +48,12 @@ lamaria-fisheye-to-euroc = "lamaria_fisheye_to_euroc:main"
 uzh-fpv-to-euroc = "uzh_fpv_to_euroc:main"
 aria-fisheye-fixture = "aria_fisheye_fixture:main"
 euroc-to-rosbag = "euroc_to_rosbag:main"
+hilti2026-to-euroc = "hilti2026_to_euroc:main"
+hilti2026-colmap = "hilti2026_colmap:main"
+gate-hilti2026-data = "msckf_gates.hilti2026_data:main"
 
 [tool.setuptools]
-py-modules = ["viz", "play_euroc", "tracker_sweep", "tracker_compare", "benchmark_compare", "play_tracks", "play_sim", "basalt_flow_check", "tune_init_noise", "kitti_raw_to_euroc", "euroc_layout", "lamaria_to_euroc", "lamaria_fisheye_to_euroc", "uzh_fpv_to_euroc", "aria_fisheye_fixture", "euroc_to_rosbag", "drift_timeline"]
+py-modules = ["viz", "play_euroc", "tracker_sweep", "tracker_compare", "benchmark_compare", "play_tracks", "play_sim", "basalt_flow_check", "tune_init_noise", "kitti_raw_to_euroc", "euroc_layout", "lamaria_to_euroc", "lamaria_fisheye_to_euroc", "uzh_fpv_to_euroc", "aria_fisheye_fixture", "euroc_to_rosbag", "drift_timeline", "hilti2026_to_euroc", "hilti2026_colmap"]
 packages = ["msckf_gates"]
 
 [tool.black]
