@@ -4,7 +4,8 @@
 // noise seed r.
 //
 //   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car] [--runs N] [--duration S]
-//                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N] [--pixel-noise PX] [--zupt-shake PX]
+//                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N]
+//                  [--landmarks N] [--settled-velocity-sigma MPS] [--pixel-noise PX] [--zupt-shake PX]
 //                  [--min-parallax DEG] [--init-scale K]
 //                  [--depth-stats] [--oracle-jacobians] [--oracle-selection] [--filter-noise-scale K]
 //                  [--no-perturb] --out DIR
@@ -37,10 +38,11 @@ struct Args {
   // px. The simulated 1 px white noise alone spreads the disparity to about 3 px; the real tracker stays below 0.5.
   double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
   std::string scenario = "handheld", out = "msckf_sim_out";
-  int runs = 20, clones = 11;
+  int runs = 20, clones = 11, landmarks = 0;
   double duration = 60.0, pixel_noise = -1.0, min_parallax_deg = filter::UpdateOptions{}.min_parallax_deg;
   double filter_noise_scale = 1.0;  // filter's pixel sigma / simulated
   double init_scale = 1.0;  // scales every initial sigma (SimRunConfig)
+  double settled_velocity_sigma = filter::MsckfOptions{}.settled_velocity_sigma;
   bool depth_stats = false, oracle_jacobians = false, oracle_selection = false;  // diagnosis, with the true landmarks
   bool fej = true, extrinsic = true, time_offset = true, perturb = true;
 };
@@ -53,6 +55,8 @@ int run(const Args& a) {
   options.state.estimate_extrinsic = a.extrinsic;
   options.state.estimate_time_offset = a.time_offset;
   options.max_clones = a.clones;
+  options.landmarks.max_landmarks = a.landmarks;
+  options.settled_velocity_sigma = a.settled_velocity_sigma;
   options.update.min_parallax_deg = a.min_parallax_deg;
   options.zero_velocity.max_shake_px = a.zupt_shake_px;
 
@@ -136,6 +140,8 @@ int main(int argc, char** argv) {
       else if (arg == "--runs") a.runs = std::stoi(next());
       else if (arg == "--duration") a.duration = std::stod(next());
       else if (arg == "--clones") a.clones = std::stoi(next());
+      else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
+      else if (arg == "--landmarks") a.landmarks = std::stoi(next());
       else if (arg == "--pixel-noise") a.pixel_noise = std::stod(next());
       else if (arg == "--min-parallax") a.min_parallax_deg = std::stod(next());
       else if (arg == "--zupt-shake") a.zupt_shake_px = std::stod(next());

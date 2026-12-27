@@ -1,5 +1,9 @@
 #include "msckf/filter/filter_state.h"
 
+#include <Eigen/Eigenvalues>
+
+#include <cmath>
+#include <utility>
 #include <vector>
 
 namespace msckf::filter {
@@ -21,8 +25,8 @@ FilterState::FilterState(const ImuInitState& init, const Sophus::SO3d& R_IC_in, 
     for (int i = 0; i < 6; ++i) keep.push_back(i);
   }
   if (options_.estimate_time_offset) keep.push_back(6);
-  clones_start_ = imu_err::kDim + static_cast<int>(keep.size());
-  P = Eigen::MatrixXd::Zero(clones_start_, clones_start_);
+  landmarks_start_ = imu_err::kDim + static_cast<int>(keep.size());
+  P = Eigen::MatrixXd::Zero(landmarks_start_, landmarks_start_);
   P.topLeftCorner<imu_err::kDim, imu_err::kDim>() = init.P;
   for (size_t i = 0; i < keep.size(); ++i) {
     for (size_t j = 0; j < keep.size(); ++j) P(imu_err::kDim + i, imu_err::kDim + j) = calib_cov(keep[i], keep[j]);
@@ -46,11 +50,31 @@ void FilterState::inject(const Eigen::VectorXd& dx) {
     p_IC += dx.segment<3>(e + 3);
   }
   if (const int d = timeOffsetIndex(); d >= 0) t_d += dx(d);
+  for (size_t i = 0; i < landmarks_.size(); ++i) landmarks_[i].f.x += dx.segment<3>(landmarkIndex(i));
   for (size_t i = 0; i < clones_.size(); ++i) {
     const int c = cloneIndex(i);
     clones_[i].R_GI = clones_[i].R_GI * Sophus::SO3d::exp(dx.segment<3>(c));
     clones_[i].p_GI += dx.segment<3>(c + 3);
   }
+}
+
+double FilterState::bodyVelocitySigma() const {
+  using namespace imu_err;
+  const Eigen::Matrix3d R_IG = nav.R_GI.inverse().matrix();
+  Eigen::Matrix<double, 3, 9> J = Eigen::Matrix<double, 3, 9>::Zero();  // of R_GI^T v in [dtheta, dp, dv]
+  J.block<3, 3>(0, kTheta) = Sophus::SO3d::hat(R_IG * nav.v_GI);
+  J.block<3, 3>(0, kV) = R_IG;
+  const Eigen::Matrix3d cov = J * P.topLeftCorner<9, 9>() * J.transpose();
+  return std::sqrt(Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(cov).eigenvalues().maxCoeff());
+}
+
+void FilterState::resetFirstEstimates() {
+  nav_fej = nav;
+  for (Clone& c : clones_) {
+    c.R_GI_fej = c.R_GI;
+    c.p_GI_fej = c.p_GI;
+  }
+  for (Landmark& l : landmarks_) l.f_fej = l.f;
 }
 
 void FilterState::addClone(double t_cam, const Eigen::Vector3d& omega) {
@@ -75,16 +99,46 @@ void FilterState::addClone(double t_cam, const Eigen::Vector3d& omega) {
 }
 
 void FilterState::marginalizeClone(size_t i) {
-  const int c = cloneIndex(i);
+  removeBlock(cloneIndex(i), 6);
+  clones_.erase(clones_.begin() + static_cast<long>(i));
+}
+
+void FilterState::addLandmark(const Landmark& landmark, const LandmarkCovariance& cov) {
   const int n = dim();
-  const int tail = n - c - 6;
-  Eigen::MatrixXd P_new(n - 6, n - 6);
-  P_new.topLeftCorner(c, c) = P.topLeftCorner(c, c);
-  P_new.topRightCorner(c, tail) = P.topRightCorner(c, tail);
-  P_new.bottomLeftCorner(tail, c) = P.bottomLeftCorner(tail, c);
+  const int at = landmarkIndex(landmarks_.size());
+  const int tail = n - at;
+  Eigen::MatrixXd P_new(n + 3, n + 3);
+  P_new.topLeftCorner(at, at) = P.topLeftCorner(at, at);
+  P_new.topRightCorner(at, tail) = P.topRightCorner(at, tail);
+  P_new.bottomLeftCorner(tail, at) = P.bottomLeftCorner(tail, at);
+  P_new.bottomRightCorner(tail, tail) = P.bottomRightCorner(tail, tail);
+  P_new.block(at, 0, 3, at) = cov.P_fx.leftCols(at);
+  P_new.block(at, at + 3, 3, tail) = cov.P_fx.rightCols(tail);
+  P_new.block(0, at, at, 3) = cov.P_fx.leftCols(at).transpose();
+  P_new.block(at + 3, at, tail, 3) = cov.P_fx.rightCols(tail).transpose();
+  P_new.block<3, 3>(at, at) = cov.P_ff;
+  P = std::move(P_new);
+  landmarks_.push_back(landmark);
+}
+
+void FilterState::removeLandmark(size_t i) {
+  removeBlock(landmarkIndex(i), 3);
+  landmarks_.erase(landmarks_.begin() + static_cast<long>(i));
+}
+
+void FilterState::recordGate(size_t i, bool passed) {
+  landmarks_[i].rejections = passed ? 0 : landmarks_[i].rejections + 1;
+}
+
+void FilterState::removeBlock(int start, int size) {
+  const int n = dim();
+  const int tail = n - start - size;
+  Eigen::MatrixXd P_new(n - size, n - size);
+  P_new.topLeftCorner(start, start) = P.topLeftCorner(start, start);
+  P_new.topRightCorner(start, tail) = P.topRightCorner(start, tail);
+  P_new.bottomLeftCorner(tail, start) = P.bottomLeftCorner(tail, start);
   P_new.bottomRightCorner(tail, tail) = P.bottomRightCorner(tail, tail);
   P = std::move(P_new);
-  clones_.erase(clones_.begin() + static_cast<long>(i));
 }
 
 }  // namespace msckf::filter

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace msckf::filter {
@@ -47,6 +48,8 @@ struct UpdateStats {
   // With a landmark oracle: per used feature, log(estimated / true depth) in
   // the first observing camera.
   std::vector<double> depth_log_ratio;
+
+  UpdateStats& operator+=(const UpdateStats& o);
 };
 
 // Measurement model of one feature in clone i's image, with the feature in
@@ -87,9 +90,37 @@ struct ProjectedResidual {
 };
 ProjectedResidual projectOutFeature(FeatureJacobian fj);
 
+/// A track linearized at the clones that observe it.
+struct LinearizedTrack {
+  AnchoredPoint f;                        // triangulated from the current clone estimates
+  FeatureJacobian fj;
+  std::vector<int> columns;               // where H_x can be non-zero: the observing clones and the extrinsic
+  std::optional<double> depth_log_ratio;  // with a landmark oracle (UpdateStats::depth_log_ratio)
+};
+
+/// The columns of H_x that observations at these clones can make non-zero: the clones' and the extrinsic's.
+std::vector<int> observedColumns(const FilterState& s, const std::vector<size_t>& clone_of_obs);
+
+/// Triangulates and linearizes a track; counts it, or its rejection, in stats. Empty when it has too few
+/// observations with a clone, too little parallax or baseline, or a point outside the camera model's valid region.
+std::optional<LinearizedTrack> linearizeTrack(const FilterState& s, const CameraModel& camera,
+                                              const FeatureTrack& track, const UpdateOptions& options,
+                                              UpdateStats* stats);
+
+/// The chi-square statistic r^T (H P H^T + variance I)^-1 r of a residual whose H is zero outside the columns.
+double mahalanobisSquared(const FilterState& s, const ProjectedResidual& m, const std::vector<int>& columns,
+                          double variance);
+
+/// Gates a track's residual without its feature and counts it in stats, as used or as rejected.
+bool passesGate(const FilterState& s, const ProjectedResidual& m, const LinearizedTrack& track,
+                const UpdateOptions& options, UpdateStats* stats);
+
 /// Joseph-form Kalman update of the state with residual r = H * error + noise,
 /// the noise white with the given variance per row.
 void kalmanUpdate(FilterState& s, const Eigen::MatrixXd& H, const Eigen::VectorXd& r, double variance);
+
+/// One Kalman update with every residual, compressed by QR when there are more rows than states.
+void stackedUpdate(FilterState& s, const std::vector<ProjectedResidual>& residuals, double variance);
 
 // MSCKF update with the given tracks (plan, Stage 3 "Feature update"): per
 // feature, triangulate from the current clone estimates, linearize, project

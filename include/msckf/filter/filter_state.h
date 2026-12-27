@@ -1,12 +1,15 @@
 #pragma once
 
+#include "msckf/geometry/triangulation.h"
 #include "msckf/imu/imu_types.h"
 #include "msckf/init/imu_init_state.h"
 
 #include <Eigen/Core>
 #include <sophus/so3.hpp>
 
+#include <cstdint>
 #include <deque>
+#include <vector>
 
 namespace msckf::filter {
 
@@ -30,11 +33,27 @@ struct Clone {
   Eigen::Vector3d p_GI_fej = Eigen::Vector3d::Zero();
 };
 
+/// A long-lived feature in the state. Its anchor frame is a constant, not a clone, so it outlives every
+/// clone. The FEJ copy is the point it was first linearized at.
+struct Landmark {
+  int64_t id = 0;  // feature track id
+  AnchoredPoint f;
+  AnchoredPoint f_fej;
+  int rejections = 0;  // images in a row whose observation failed the chi-square gate
+};
+
+/// A landmark's covariance when it joins the state: with itself and with the state of size n.
+struct LandmarkCovariance {
+  Eigen::Matrix3d P_ff;
+  Eigen::Matrix<double, 3, Eigen::Dynamic> P_fx;  // 3 x n
+};
+
 // Error-state layout (plan, Stage 3 "State"), with true = estimate (+) error:
 //
 //   [0, 15)        IMU: dtheta (R_GI = R_hat Exp(dtheta)), dp, dv, db_g, db_a
 //   [15, 21)       extrinsic, if estimated: dtheta_IC (R_IC = R_hat Exp), dp_IC
 //   next 1         time offset t_d, if estimated
+//   3 per landmark d(alpha, beta, rho), in the order they were added
 //   6 per clone    dtheta, dp of each clone, oldest first
 //
 // The IMU's FEJ copy is its estimate before the last update (the propagated
@@ -49,8 +68,10 @@ class FilterState {
   int dim() const { return static_cast<int>(P.rows()); }
   int extrinsicIndex() const { return options_.estimate_extrinsic ? imu_err::kDim : -1; }
   int timeOffsetIndex() const;
-  int cloneIndex(size_t i) const { return clones_start_ + 6 * static_cast<int>(i); }
+  int landmarkIndex(size_t i) const { return landmarks_start_ + 3 * static_cast<int>(i); }
+  int cloneIndex(size_t i) const { return landmarkIndex(landmarks_.size()) + 6 * static_cast<int>(i); }
   const std::deque<Clone>& clones() const { return clones_; }
+  const std::vector<Landmark>& landmarks() const { return landmarks_; }
 
   // Applies an error-state correction of size dim() to every estimate.
   void inject(const Eigen::VectorXd& dx);
@@ -62,6 +83,19 @@ class FilterState {
   void addClone(double t_cam, const Eigen::Vector3d& omega);
   // Removes clone i and its rows and columns of P.
   void marginalizeClone(size_t i);
+
+  /// Adds a landmark after the present ones; clone indices move by 3.
+  void addLandmark(const Landmark& landmark, const LandmarkCovariance& cov);
+  /// Removes landmark i and its rows and columns of P.
+  void removeLandmark(size_t i);
+  /// Counts landmark i's gate failures in a row; a pass resets the count.
+  void recordGate(size_t i, bool passed);
+
+  /// Largest standard deviation of the velocity in the IMU frame (m/s). Unlike the global one it does not grow
+  /// with the unobservable yaw.
+  double bodyVelocitySigma() const;
+  /// Takes the current estimates as the first ones: the next Jacobians are those without FEJ.
+  void resetFirstEstimates();
 
   // Symmetrizes P (after each update).
   void symmetrize() { P = 0.5 * (P + P.transpose()).eval(); }
@@ -79,8 +113,11 @@ class FilterState {
   Eigen::MatrixXd P;
 
  private:
+  void removeBlock(int start, int size);
+
   StateOptions options_;
-  int clones_start_ = imu_err::kDim;
+  int landmarks_start_ = imu_err::kDim;
+  std::vector<Landmark> landmarks_;
   std::deque<Clone> clones_;
 };
 

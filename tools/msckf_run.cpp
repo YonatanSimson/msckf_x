@@ -4,7 +4,7 @@
 //             [--gt CSV --bias zero|gt|gyro-gt|acc-gt --init estimate|gt] [--imu-noise-scale K] [--pixel-sigma PX]
 //             [--gyro-bias-sigma RPS] [--acc-bias-sigma MPS2]
 //             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
-//             [--in-place]
+//             [--in-place] [--landmarks N] [--settled-velocity-sigma MPS]
 //
 // Sequences in EuRoC layout (EuRoC, TUM-VI, LaMAria and KITTI conversions)
 // with the front end's tracks (tracker_eval tracks). Initializes with the
@@ -22,6 +22,8 @@
 // nearest after the time the initialization reached; run.csv then still has the
 // initialization's own errors. --filter-* give the filter its own noise; the
 // default is the initialization's.
+// --landmarks N: keep up to N long-lived landmarks in the state (needs FEJ; default none).
+// --settled-velocity-sigma: FEJ and landmarks wait until the velocity is known this well (default: no wait).
 // The extrinsic and time offset start at the calibration (Kalibr's timeshift_cam_imu,
 // when the camchain or sensor.yaml has it) and are estimated.
 //
@@ -30,7 +32,8 @@
 //   frames.csv  per image: features, used, rejections, rows, NIS, time, whether the zero-velocity
 //               update handled it, and with --gt (yaw and position aligned at the start) the NEES
 //               of the orientation and position (3 dof each), tilt (2) and yaw (1), and the tilt
-//               and yaw errors
+//               and yaw errors; landmarks in the state, added, used and rejected by the gate, and their NIS;
+//               the velocity's sigma before the update (IMU frame) and whether the filter was settled
 //   run.csv     initialization time and kind, images processed, divergence, and with
 //               EuRoC's state ground truth the initialization's errors against it
 
@@ -61,11 +64,12 @@ struct Args {
   std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt;
   double min_baseline_m = filter::UpdateOptions{}.min_baseline_m;
   double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
+  double settled_velocity_sigma = filter::MsckfOptions{}.settled_velocity_sigma;
   std::string bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
   std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // rad/s, m/s^2; default: the initialization config's
-  int clones = filter::MsckfOptions{}.max_clones;
+  int clones = filter::MsckfOptions{}.max_clones, landmarks = filter::LandmarkOptions{}.max_landmarks;
   bool fej = true, zupt = true, in_place = false;
 };
 
@@ -164,6 +168,8 @@ filter::MsckfOptions filterOptions(const Sequence& s, const Args& a) {
   filter::MsckfOptions options;
   options.noise = scaled(s.noise, a.filter_imu_noise_scale.value_or(a.imu_noise_scale));
   options.max_clones = a.clones;
+  options.landmarks.max_landmarks = a.landmarks;
+  options.settled_velocity_sigma = a.settled_velocity_sigma;
   options.state.fej = a.fej;
   options.zero_velocity.enabled = a.zupt;
   options.zero_velocity.max_shake_px = a.zupt_shake_px;
@@ -185,7 +191,9 @@ void writeFrame(std::ostream& csv, double t, const filter::FrameResult& r, const
       << u.rows << ',' << u.nis << ',' << r.time_ms << ','
       << r.zero_velocity << ',' << nees.pose.orientation << ',' << nees.pose.position << ',' << nees.attitude.tilt
       << ',' << nees.attitude.yaw << ',' << nees.attitude.tilt_error * 180.0 / M_PI << ','
-      << nees.attitude.yaw_error * 180.0 / M_PI << '\n';
+      << nees.attitude.yaw_error * 180.0 / M_PI << ',' << r.landmarks.in_state << ',' << r.landmarks.added << ','
+      << r.landmarks.used << ',' << r.landmarks.rejected_chi2 << ',' << r.landmarks.nis << ','
+      << r.velocity_sigma << ',' << r.settled << '\n';
 }
 
 bool diverged(const filter::FilterState& s) {
@@ -200,7 +208,8 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
                       filterOptions(s, a));
   std::ofstream csv(fs::path(a.out) / "frames.csv");
   csv << "t,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms,zero_velocity,"
-         "nees_ori,nees_pos,nees_tilt,nees_yaw,tilt_err_deg,yaw_err_deg\n"
+         "nees_ori,nees_pos,nees_tilt,nees_yaw,tilt_err_deg,yaw_err_deg,"
+         "landmarks,landmarks_added,landmarks_used,landmarks_rejected,landmark_nis,velocity_sigma,settled\n"
       << std::setprecision(15);
   eval::TrajectoryNees nees(a.gt.empty() ? eval::Trajectory{} : eval::readEurocGroundTruth(a.gt));
   eval::Trajectory est;
@@ -282,6 +291,8 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--gyro-bias-sigma") a.gyro_bias_sigma = std::stod(next());
     else if (arg == "--acc-bias-sigma") a.acc_bias_sigma = std::stod(next());
     else if (arg == "--clones") a.clones = std::stoi(next());
+    else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
+    else if (arg == "--landmarks") a.landmarks = std::stoi(next());
     else if (arg == "--min-baseline") a.min_baseline_m = std::stod(next());
     else if (arg == "--zupt-shake") a.zupt_shake_px = std::stod(next());
     else if (arg == "--no-fej") a.fej = false;

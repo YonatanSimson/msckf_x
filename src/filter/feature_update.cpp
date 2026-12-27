@@ -9,6 +9,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 namespace msckf::filter {
@@ -22,7 +23,42 @@ double maxBaseline(const std::vector<Sophus::SE3d>& T_GC) {
   return best;
 }
 
+// A track's observations that have a clone.
+struct WindowTrack {
+  FeatureTrack obs;
+  std::vector<size_t> clone_of_obs;
+  std::vector<Sophus::SE3d> T_GC;
+};
+
+WindowTrack observationsInWindow(const FilterState& s, const FeatureTrack& track) {
+  const Sophus::SE3d T_IC(s.R_IC, s.p_IC);
+  const auto earlier = [](const Clone& c, double t) { return c.t_cam < t; };
+  WindowTrack out;
+  out.obs.id = track.id;
+  for (size_t k = 0; k < track.t_cam.size(); ++k) {
+    const auto it = std::lower_bound(s.clones().begin(), s.clones().end(), track.t_cam[k], earlier);
+    if (it == s.clones().end() || it->t_cam != track.t_cam[k]) continue;
+    out.obs.t_cam.push_back(track.t_cam[k]);
+    out.obs.uv.push_back(track.uv[k]);
+    out.obs.bearing.push_back(track.bearing[k]);
+    out.clone_of_obs.push_back(static_cast<size_t>(it - s.clones().begin()));
+    out.T_GC.push_back(Sophus::SE3d(it->R_GI, it->p_GI) * T_IC);
+  }
+  return out;
+}
+
 }  // namespace
+
+UpdateStats& UpdateStats::operator+=(const UpdateStats& o) {
+  features += o.features;
+  used += o.used;
+  rejected_triangulation += o.rejected_triangulation;
+  rejected_chi2 += o.rejected_chi2;
+  rows += o.rows;
+  nis += o.nis;
+  depth_log_ratio.insert(depth_log_ratio.end(), o.depth_log_ratio.begin(), o.depth_log_ratio.end());
+  return *this;
+}
 
 double chi2Quantile(double probability, int dof) {
   static std::mutex mutex;
@@ -89,103 +125,24 @@ void kalmanUpdate(FilterState& s, const Eigen::MatrixXd& H, const Eigen::VectorX
   const Eigen::MatrixXd PHt = s.P * H.transpose();
   const Eigen::MatrixXd S = H * PHt + variance * Eigen::MatrixXd::Identity(H.rows(), H.rows());
   const Eigen::MatrixXd K = S.ldlt().solve(PHt.transpose()).transpose();
-  const Eigen::MatrixXd IKH = Eigen::MatrixXd::Identity(s.dim(), s.dim()) - K * H;
-  s.P = IKH * s.P * IKH.transpose() + variance * K * K.transpose();
+  // (I - K H) P (I - K H)^T + variance K K^T, multiplied out so that no product is states x states x states.
+  s.P -= K * PHt.transpose();
+  const Eigen::MatrixXd PHt_after = s.P * H.transpose();
+  s.P += (variance * K - PHt_after) * K.transpose();
   s.symmetrize();
   s.inject(K * r);
 }
 
-UpdateStats featureUpdate(FilterState& s, const CameraModel& camera, const std::vector<FeatureTrack>& tracks,
-                          const UpdateOptions& options) {
-  UpdateStats stats;
-  std::map<double, size_t> clone_at;
-  for (size_t i = 0; i < s.clones().size(); ++i) clone_at[s.clones()[i].t_cam] = i;
-  const double sigma2 = options.pixel_noise * options.pixel_noise;
-  const Sophus::SE3d T_IC(s.R_IC, s.p_IC);
-
-  std::vector<Eigen::MatrixXd> Hs;
-  std::vector<Eigen::VectorXd> rs;
-  for (const FeatureTrack& track : tracks) {
-    // Observations that have a clone.
-    FeatureTrack obs;
-    std::vector<size_t> clone_of_obs;
-    std::vector<Sophus::SE3d> T_GC;
-    for (size_t k = 0; k < track.t_cam.size(); ++k) {
-      const auto it = clone_at.find(track.t_cam[k]);
-      if (it == clone_at.end()) continue;
-      const Clone& c = s.clones()[it->second];
-      obs.t_cam.push_back(track.t_cam[k]);
-      obs.uv.push_back(track.uv[k]);
-      obs.bearing.push_back(track.bearing[k]);
-      clone_of_obs.push_back(it->second);
-      T_GC.push_back(Sophus::SE3d(c.R_GI, c.p_GI) * T_IC);
-    }
-    // Two observations at least: 2M - 3 rows remain after the nullspace projection.
-    if (static_cast<int>(clone_of_obs.size()) < std::max(options.min_observations, 2)) continue;
-    ++stats.features;
-
-    // One estimate of the point, triangulated from the current clones, for
-    // the residual and every Jacobian (MSCKF 2.0).
-    AnchoredPoint f;
-    Eigen::Vector3d p_true;
-    double parallax = 0.0;
-    const bool have_true = options.landmark_oracle && options.landmark_oracle(track.id, &p_true);
-    const bool ok = triangulate(T_GC, obs.bearing, &f, &parallax);
-    if (have_true && options.oracle_selection) {
-      std::vector<Eigen::Vector3d> rays;
-      for (const Sophus::SE3d& T : T_GC) rays.push_back(p_true - T.translation());
-      parallax = maxRayAngleDeg(rays);
-    }
-    if (!ok || parallax < options.min_parallax_deg || maxBaseline(T_GC) < options.min_baseline_m) {
-      ++stats.rejected_triangulation;
-      continue;
-    }
-    AnchoredPoint f_lin = f;
-    if (have_true && options.oracle_jacobians) f_lin = AnchoredPoint::fromPoint(f.T_GA, p_true);
-    FeatureJacobian fj;
-    if (!linearizeFeature(s, camera, obs, clone_of_obs, f, &fj, &f_lin)) {
-      ++stats.rejected_triangulation;
-      continue;
-    }
-
-    const ProjectedResidual projected = projectOutFeature(std::move(fj));
-    const Eigen::MatrixXd& H_o = projected.H_o;
-    const Eigen::VectorXd& r_o = projected.r_o;
-    const int rows = static_cast<int>(r_o.size());
-
-    // H_o is non-zero only in the observing clones' and the extrinsic columns.
-    std::vector<int> cols;
-    for (size_t c : clone_of_obs) {
-      for (int k = 0; k < 6; ++k) cols.push_back(s.cloneIndex(c) + k);
-    }
-    if (const int e = s.extrinsicIndex(); e >= 0) {
-      for (int k = 0; k < 6; ++k) cols.push_back(e + k);
-    }
-    const Eigen::MatrixXd H_c = H_o(Eigen::all, cols);
-    const Eigen::MatrixXd S =
-        H_c * s.P(cols, cols) * H_c.transpose() + sigma2 * Eigen::MatrixXd::Identity(rows, rows);
-    const double gamma = r_o.dot(S.ldlt().solve(r_o));
-    if (gamma > chi2Quantile(options.chi2_probability, rows)) {
-      ++stats.rejected_chi2;
-      continue;
-    }
-    Hs.push_back(H_o);
-    rs.push_back(r_o);
-    ++stats.used;
-    stats.rows += rows;
-    stats.nis += gamma;
-    if (have_true && f.x.z() > 0.0) {
-      const Sophus::SE3d T_CG = T_GC.front().inverse();
-      stats.depth_log_ratio.push_back(std::log((T_CG * f.point()).norm() / (T_CG * p_true).norm()));
-    }
-  }
-  if (Hs.empty()) return stats;
-
-  Eigen::MatrixXd H(stats.rows, s.dim());
-  Eigen::VectorXd r(stats.rows);
-  for (size_t i = 0, row = 0; i < Hs.size(); row += Hs[i].rows(), ++i) {
-    H.middleRows(row, Hs[i].rows()) = Hs[i];
-    r.segment(row, rs[i].size()) = rs[i];
+void stackedUpdate(FilterState& s, const std::vector<ProjectedResidual>& residuals, double variance) {
+  Eigen::Index rows = 0;
+  for (const ProjectedResidual& m : residuals) rows += m.r_o.size();
+  Eigen::MatrixXd H(rows, s.dim());
+  Eigen::VectorXd r(rows);
+  Eigen::Index row = 0;
+  for (const ProjectedResidual& m : residuals) {
+    H.middleRows(row, m.r_o.size()) = m.H_o;
+    r.segment(row, m.r_o.size()) = m.r_o;
+    row += m.r_o.size();
   }
   // Compress: H = Q [T; 0], keep T and the matching part of Q^T r.
   if (H.rows() > H.cols()) {
@@ -195,8 +152,91 @@ UpdateStats featureUpdate(FilterState& s, const CameraModel& camera, const std::
     H = qr.matrixQR().topRows(n).triangularView<Eigen::Upper>();
     r = Qtr.head(n);
   }
+  kalmanUpdate(s, H, r, variance);
+}
 
-  kalmanUpdate(s, H, r, sigma2);
+double mahalanobisSquared(const FilterState& s, const ProjectedResidual& m, const std::vector<int>& columns,
+                          double variance) {
+  const auto rows = m.r_o.size();
+  const Eigen::MatrixXd H_c = m.H_o(Eigen::all, columns);
+  const Eigen::MatrixXd S =
+      H_c * s.P(columns, columns) * H_c.transpose() + variance * Eigen::MatrixXd::Identity(rows, rows);
+  return m.r_o.dot(S.ldlt().solve(m.r_o));
+}
+
+std::vector<int> observedColumns(const FilterState& s, const std::vector<size_t>& clone_of_obs) {
+  std::vector<int> columns;
+  for (size_t c : clone_of_obs) {
+    for (int k = 0; k < 6; ++k) columns.push_back(s.cloneIndex(c) + k);
+  }
+  if (const int e = s.extrinsicIndex(); e >= 0) {
+    for (int k = 0; k < 6; ++k) columns.push_back(e + k);
+  }
+  return columns;
+}
+
+bool passesGate(const FilterState& s, const ProjectedResidual& m, const LinearizedTrack& track,
+                const UpdateOptions& options, UpdateStats* stats) {
+  const int rows = static_cast<int>(m.r_o.size());
+  const double gamma = mahalanobisSquared(s, m, track.columns, options.pixel_noise * options.pixel_noise);
+  if (gamma > chi2Quantile(options.chi2_probability, rows)) {
+    ++stats->rejected_chi2;
+    return false;
+  }
+  ++stats->used;
+  stats->rows += rows;
+  stats->nis += gamma;
+  if (track.depth_log_ratio) stats->depth_log_ratio.push_back(*track.depth_log_ratio);
+  return true;
+}
+
+std::optional<LinearizedTrack> linearizeTrack(const FilterState& s, const CameraModel& camera,
+                                              const FeatureTrack& track, const UpdateOptions& options,
+                                              UpdateStats* stats) {
+  const WindowTrack window = observationsInWindow(s, track);
+  const std::vector<Sophus::SE3d>& T_GC = window.T_GC;
+  // Two observations at least: 2M - 3 rows remain after the nullspace projection.
+  if (static_cast<int>(T_GC.size()) < std::max(options.min_observations, 2)) return std::nullopt;
+  ++stats->features;
+
+  // One estimate of the point, triangulated from the current clones, for
+  // the residual and every Jacobian (MSCKF 2.0).
+  LinearizedTrack out;
+  Eigen::Vector3d p_true;
+  double parallax = 0.0;
+  const bool have_true = options.landmark_oracle && options.landmark_oracle(track.id, &p_true);
+  const bool ok = triangulate(T_GC, window.obs.bearing, &out.f, &parallax);
+  if (have_true && options.oracle_selection) {
+    std::vector<Eigen::Vector3d> rays;
+    for (const Sophus::SE3d& T : T_GC) rays.push_back(p_true - T.translation());
+    parallax = maxRayAngleDeg(rays);
+  }
+  AnchoredPoint f_lin = out.f;
+  if (ok && have_true && options.oracle_jacobians) f_lin = AnchoredPoint::fromPoint(out.f.T_GA, p_true);
+  if (!ok || parallax < options.min_parallax_deg || maxBaseline(T_GC) < options.min_baseline_m ||
+      !linearizeFeature(s, camera, window.obs, window.clone_of_obs, out.f, &out.fj, &f_lin)) {
+    ++stats->rejected_triangulation;
+    return std::nullopt;
+  }
+  out.columns = observedColumns(s, window.clone_of_obs);
+  if (have_true && out.f.x.z() > 0.0) {
+    const Sophus::SE3d T_CG = T_GC.front().inverse();
+    out.depth_log_ratio = std::log((T_CG * out.f.point()).norm() / (T_CG * p_true).norm());
+  }
+  return out;
+}
+
+UpdateStats featureUpdate(FilterState& s, const CameraModel& camera, const std::vector<FeatureTrack>& tracks,
+                          const UpdateOptions& options) {
+  UpdateStats stats;
+  std::vector<ProjectedResidual> accepted;
+  for (const FeatureTrack& track : tracks) {
+    std::optional<LinearizedTrack> linearized = linearizeTrack(s, camera, track, options, &stats);
+    if (!linearized) continue;
+    ProjectedResidual projected = projectOutFeature(std::move(linearized->fj));
+    if (passesGate(s, projected, *linearized, options, &stats)) accepted.push_back(std::move(projected));
+  }
+  if (!accepted.empty()) stackedUpdate(s, accepted, options.pixel_noise * options.pixel_noise);
   return stats;
 }
 

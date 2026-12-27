@@ -33,6 +33,7 @@ add_library(msckf
   src/filter/filter_state.cpp
   src/filter/propagator.cpp
   src/filter/feature_update.cpp
+  src/filter/landmark_update.cpp
   src/filter/msckf.cpp
   src/filter/zero_velocity.cpp
   src/filter/sim_run.cpp

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <set>
 #include <utility>
 
 namespace msckf::filter {
@@ -33,53 +35,103 @@ InitFrame bearings(const std::vector<FeatureTrack>& seen, double t_imu) {
 Msckf::Msckf(CameraModelPtr camera, const ImuInitState& init, const Sophus::SO3d& R_IC, const Eigen::Vector3d& p_IC,
              double t_d, const Eigen::Matrix<double, 7, 7>& calib_cov, const MsckfOptions& options)
     : camera_(std::move(camera)), options_(options), state_(init, R_IC, p_IC, t_d, options.state, calib_cov),
-      stationarity_(options.zero_velocity, pixelsPerRadian(*camera_)) {}
+      stationarity_(options.zero_velocity, pixelsPerRadian(*camera_)),
+      settled_(std::isinf(options.settled_velocity_sigma)) {}
 
 void Msckf::addImu(const ImuSample& sample) { imu_.push_back(sample); }
 
 FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>& observations) {
   const auto t0 = std::chrono::steady_clock::now();
-  const auto elapsedMs = [&] {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-  };
   FrameResult result;
   const std::vector<FeatureTrack> seen = unprojected(*camera_, t_cam, observations);
-
-  if (options_.zero_velocity.enabled) {
-    stationarity_.addFrame(bearings(seen, t_cam + state_.t_d));
-    if (holdStill(t_cam + state_.t_d)) {
-      result.zero_velocity = true;
-      result.T_GI = Sophus::SE3d(state_.nav.R_GI, state_.nav.p_GI);
-      result.cov_pose = state_.P.topLeftCorner<6, 6>();
-      trimImu();
-      result.time_ms = elapsedMs();
-      return result;
-    }
+  if (options_.zero_velocity.enabled) stationarity_.addFrame(bearings(seen, t_cam + state_.t_d));
+  if (options_.zero_velocity.enabled && holdStill(t_cam + state_.t_d)) {
+    result.zero_velocity = true;
+    result.velocity_sigma = state_.bodyVelocitySigma();
+    result.T_GI = Sophus::SE3d(state_.nav.R_GI, state_.nav.p_GI);
+    result.cov_pose = state_.P.topLeftCorner<6, 6>();
+  } else {
+    addMovingImage(t_cam, seen, &result);
   }
+  if (!settled_) state_.resetFirstEstimates();
+  result.settled = settled_;
+  result.landmarks.in_state = static_cast<int>(state_.landmarks().size());
+  trimImu();
+  result.time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  return result;
+}
 
+void Msckf::addMovingImage(double t_cam, const std::vector<FeatureTrack>& seen, FrameResult* result) {
   // 1. Propagate and clone.
   const Eigen::Vector3d omega = propagate(state_, imu_, t_cam + state_.t_d, options_.noise);
   state_.addClone(t_cam, omega);
+  result->velocity_sigma = state_.bodyVelocitySigma();
+  updateSettled(result->velocity_sigma);
 
-  // 2. Extend the tracks.
+  // 2. Landmarks and tracks.
+  const std::vector<FeatureTrack> of_landmarks = takeLandmarkObservations(seen, &result->landmarks);
+
+  // 3, 4. Updates.
+  const SpentTracks spent = takeSpentTracks();
+  result->update = featureUpdate(state_, *camera_, spent.ended, options_.update);
+  updateLandmarks(of_landmarks, spent.spanning, result);
+
+  const size_t newest = state_.clones().size() - 1;
+  result->T_GI = Sophus::SE3d(state_.clones()[newest].R_GI, state_.clones()[newest].p_GI);
+  result->cov_pose = state_.P.block<6, 6>(state_.cloneIndex(newest), state_.cloneIndex(newest));
+
+  // 5. Marginalize the oldest clone.
+  if (windowIsFull()) state_.marginalizeClone(0);
+}
+
+// Settled when this image and a window of images before it had a velocity uncertainty below the limit.
+void Msckf::updateSettled(double velocity_sigma) {
+  settled_images_ = velocity_sigma <= options_.settled_velocity_sigma ? settled_images_ + 1 : 0;
+  settled_ = std::isinf(options_.settled_velocity_sigma) || settled_images_ > options_.max_clones;
+}
+
+bool Msckf::windowIsFull() const { return static_cast<int>(state_.clones().size()) > options_.max_clones; }
+
+// Extends the tracks with the features that are no landmarks and returns the landmarks' observations.
+std::vector<FeatureTrack> Msckf::takeLandmarkObservations(const std::vector<FeatureTrack>& seen,
+                                                          LandmarkStats* stats) {
+  std::vector<int64_t> seen_ids;
+  for (const FeatureTrack& o : seen) seen_ids.push_back(o.id);
+  std::sort(seen_ids.begin(), seen_ids.end());
+  removeLostLandmarks(state_, seen_ids, stats);
+  std::set<int64_t> landmark_ids;
+  for (const Landmark& l : state_.landmarks()) landmark_ids.insert(l.id);
+  std::vector<FeatureTrack> of_landmarks, others;
+  for (const FeatureTrack& o : seen) (landmark_ids.count(o.id) > 0 ? of_landmarks : others).push_back(o);
+  extendTracks(others);
+  return of_landmarks;
+}
+
+void Msckf::extendTracks(const std::vector<FeatureTrack>& seen) {
   for (const FeatureTrack& o : seen) {
     FeatureTrack& tr = tracks_[o.id];
     tr.id = o.id;
-    tr.t_cam.push_back(t_cam);
+    tr.t_cam.push_back(o.t_cam.front());
     tr.uv.push_back(o.uv.front());
     tr.bearing.push_back(o.bearing.front());
   }
+}
 
-  // 3. Tracks that ended, and those in the oldest clone if it is about to go.
-  const bool full = static_cast<int>(state_.clones().size()) > options_.max_clones;
+// Removes the tracks that ended, and those in the oldest clone if it is about to go.
+Msckf::SpentTracks Msckf::takeSpentTracks() {
+  const bool full = windowIsFull();
+  const double t_cam = state_.clones().back().t_cam;
   const double oldest = state_.clones().front().t_cam;
-  std::vector<FeatureTrack> use;
+  const int room_in_state = options_.landmarks.max_landmarks - static_cast<int>(state_.landmarks().size());
+  int room = settled_ ? room_in_state : 0;
+  SpentTracks spent;
   std::vector<int64_t> done;
   for (auto& [id, tr] : tracks_) {
     const bool ended = tr.t_cam.back() != t_cam;
     const bool in_oldest = full && tr.t_cam.front() == oldest;
     if (ended || (in_oldest && static_cast<int>(tr.t_cam.size()) >= options_.update.min_observations)) {
-      use.push_back(std::move(tr));
+      const bool spans = !ended && tr.t_cam.size() == state_.clones().size();
+      (spans && room-- > 0 ? spent.spanning : spent.ended).push_back(std::move(tr));
       done.push_back(id);
     } else if (in_oldest) {
       // Too short to use: forget its observation in the clone that goes.
@@ -90,18 +142,17 @@ FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>&
     }
   }
   for (int64_t id : done) tracks_.erase(id);
-  result.update = featureUpdate(state_, *camera_, use, options_.update);
+  return spent;
+}
 
-  const size_t newest = state_.clones().size() - 1;
-  result.T_GI = Sophus::SE3d(state_.clones()[newest].R_GI, state_.clones()[newest].p_GI);
-  result.cov_pose = state_.P.block<6, 6>(state_.cloneIndex(newest), state_.cloneIndex(newest));
-
-  // 4. Marginalize the oldest clone.
-  if (full) state_.marginalizeClone(0);
-
-  trimImu();
-  result.time_ms = elapsedMs();
-  return result;
+void Msckf::updateLandmarks(const std::vector<FeatureTrack>& observations, const std::vector<FeatureTrack>& candidates,
+                            FrameResult* result) {
+  landmarkUpdate(state_, *camera_, observations, options_.update, &result->landmarks);
+  removeBadLandmarks(state_, options_.landmarks, &result->landmarks);
+  for (const FeatureTrack& track : candidates) {
+    result->update += addLandmarkFromTrack(state_, *camera_, track, options_.update, &result->landmarks);
+  }
+  removeBadLandmarks(state_, options_.landmarks, &result->landmarks);
 }
 
 // The zero-velocity update to time t, if the device stands still; false when it does not.
