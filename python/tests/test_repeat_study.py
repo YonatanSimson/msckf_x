@@ -29,6 +29,13 @@ class RepeatStudyTest(unittest.TestCase):
 
         self.assertEqual(setting.options[-2:], ("--filter-imu-noise-scale", "2.2"))
 
+    def test_options_can_name_the_sequence(self) -> None:
+        seq = sequence("4")
+
+        setting = study.varied(seq, Setting("klt", ("--tracks", "klt/{sequence}/tracks.csv")), 1.0)
+
+        self.assertEqual(setting.options[1], f"klt/{seq.name}/tracks.csv")
+
     def test_setting_without_a_label_is_refused(self) -> None:
         for text in ("--landmarks 50", "=--landmarks 50"):
             with self.assertRaises(argparse.ArgumentTypeError):

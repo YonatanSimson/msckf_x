@@ -11,8 +11,10 @@ that of the first setting and over the OpenVINS ATE measured here
 the back end's time per image. A median that is itself a lost run counts with
 the ATE at which a run is called lost.
 
-  python -m msckf_gates.stage3_repeat_study [--datasets euroc tumvi uzh]
+  python -m msckf_gates.stage3_repeat_study [--datasets euroc tumvi uzh] [--sequences V1_03 V2_03]
       [--setting LABEL="msckf_run options" ...]
+
+{sequence} in the options stands for the sequence's name.
 """
 
 import argparse
@@ -61,7 +63,8 @@ def varied(seq: Sequence, setting: Setting, variation: float) -> Setting:
     """The setting with the filter's IMU noise, its own or else the sequence's, scaled by the variation."""
     source, key = (setting.options, FILTER_SCALE) if FILTER_SCALE in setting.options else (seq.noise, INIT_SCALE)
     scale = variation * float(source[source.index(key) + 1])
-    return Setting(f"{setting.label}_{variation:g}", (*setting.options, FILTER_SCALE, f"{scale:g}"))
+    own = [option.replace("{sequence}", seq.name) for option in setting.options]
+    return Setting(f"{setting.label}_{variation:g}", (*own, FILTER_SCALE, f"{scale:g}"))
 
 
 def mean_time_ms(run_dir: Path) -> float:
@@ -131,12 +134,13 @@ def parse_setting(text: str) -> Setting:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--datasets", nargs="+", default=["euroc", "tumvi", "uzh"])
+    ap.add_argument("--sequences", nargs="+", default=[""], help="parts of the names to run, default all")
     ap.add_argument("--setting", type=parse_setting, action="append", help='LABEL="msckf_run options", repeatable')
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--out", default="stage3_repeat_study", help="gate_out subdirectory")
     args = ap.parse_args()
     out = gate_out(args.out)
-    by_dataset = {d: dataset_sequences(d) for d in args.datasets}
+    by_dataset = {d: sequences.matching(dataset_sequences(d), args.sequences) for d in args.datasets}
     settings = args.setting or [NO_FEJ, FEJ]
     if len({s.label for s in settings}) < len(settings):
         ap.error("two settings with the same label")

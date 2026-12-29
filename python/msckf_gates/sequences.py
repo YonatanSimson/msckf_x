@@ -55,6 +55,14 @@ class Sequence:
     noise: tuple[str, ...] = tuple(REAL_NOISE)  # inflation of those densities, and the bearing noise
 
 
+def matching(seqs: list[Sequence], parts: list[str]) -> list[Sequence]:
+    """The sequences whose name contains any of the parts; raises for a part that is in no name."""
+    unknown = [part for part in parts if not any(part in s.name for s in seqs)]
+    if unknown:
+        raise ValueError(f"no sequence matches {unknown}; known: {[s.name for s in seqs]}")
+    return [s for s in seqs if any(part in s.name for part in parts)]
+
+
 def euroc(root: Path, names: list[str] = EUROC) -> list[Sequence]:
     return [
         Sequence(f"euroc_{s}", ["--euroc", root / s, "--cam", "cam0"], FRONT_END_EUROC,

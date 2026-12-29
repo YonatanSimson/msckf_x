@@ -956,6 +956,46 @@ With the calibrated filter noise and zero prior biases, ZUPT on: ours 2.34x, 1 d
 
 **Decision.** 11 clones for now; 20 is the candidate. Long-lived landmarks look like the larger gain: without its landmarks OpenVIO's whole-run ATE is 3.3x on EuRoC, 2.1x on TUM-VI and 2.0x on UZH-FPV (geometric means).
 
+### Tracker or filter: OpenVIO's tracks in our filter (2026-12-29)
+
+With 50 landmarks, V1_03, V2_02 and V2_03 stayed at about 2x OpenVINS. `msckf_gates.openvio_tracks` exports OpenVIO's
+tracks and `stage3_repeat_study --sequences` runs our filter on them. Median ATE in m of 3 varied runs, same settings:
+
+| Sequence | OpenVINS | Our tracks | OpenVIO KLT | KLT + re-found | Our tracks, no landmarks | KLT, no landmarks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| V1_01 (control) | 0.059 | 0.063 | 0.068 | 0.072 | 0.080 | 0.087 |
+| V1_03 | 0.066 | 0.150 | 0.080 | 0.077 | 0.099 | 0.104 |
+| V2_02 | 0.066 | 0.124 | 0.089 | 0.079 | 0.113 | 0.100 |
+| V2_03 | 0.147 | 0.362 | 0.154 | 0.155 | 0.341 | 0.111 |
+
+"No landmarks" is today's filter, which also has no FEJ. The others: `--landmarks 50 --settled-velocity-sigma 0.2`.
+No run was lost. Ours and KLT start at the same time and are scored over the same span.
+
+- **The front end causes most of the gap.** On the three hard sequences OpenVIO's tracks cut the error to 0.54x
+  (geometric mean): from 2.19x to 1.19x OpenVINS. "Front end" includes its detector and its feature count.
+- **Two things change at once:** track length and feature count. Which one matters is not tested.
+
+| Sequence | Features per image, ours / KLT | Observations in tracks of 12 images or more, ours / KLT |
+| --- | ---: | ---: |
+| V1_01 | 230 / 182 | 83 / 83 % |
+| V1_03 | 135 / 201 | 37 / 53 % |
+| V2_02 | 160 / 171 | 56 / 65 % |
+| V2_03 | 135 / 185 | 24 / 39 % |
+
+- **FEJ with landmarks loses to today's filter on our tracks,** on all three. On KLT tracks it wins on V1_03 and V2_02.
+  V2_03 gains from the KLT without landmarks too (0.341 to 0.111). FEJ and landmarks are not separated here.
+- **"Re-found" does not measure re-finding.** Our filter drops a landmark at the first image without it, so a re-found
+  one starts anew. Only V2_02 gains more than the spread of its runs.
+- **The KLT is worse in places.** The gate rejects 4 to 11 % of its tracks on the hard sequences, ours about 1 %. At one
+  image of V2_03 it keeps 2 features, ours 111. On the control its error is 9 % larger.
+- **No gyro prediction is needed for this gain.** OpenVIO uses OpenCV's optical flow: 21 px window, 3 levels above the
+  image, forward-backward check at 0.5 px (ours: 0.2 px), brightness gain compensation. It adds a 10 deg rotation check,
+  a cap per grid cell that keeps the longest tracks, and corners 20 px apart.
+- **Against OpenVINS the numbers are not like for like.** Ours start from ground-truth biases as prior. OpenVINS starts
+  3 to 5 s later, so it is scored over less.
+
+**Next.** Find which part gives the gain, feature count included, then change our front end and check all datasets.
+
 ### UZH-FPV: the IMU noise (2026-12-26)
 
 **Cause of the divergences.** The dataset's published densities are 0.05 rad/s/sqrt(Hz) and 0.1 m/s^2/sqrt(Hz), and we inflated them x4. At rest the 16 flights show 0.00007-0.00012 and 0.0009-0.0014 (`python/imu_rest_noise.py`, the quietest 2 s; it gives about EuRoC's published values on MH_05 and V1_03). With noise that large the filter hardly trusts the gyro, and its chi-square gate rejects almost nothing.
