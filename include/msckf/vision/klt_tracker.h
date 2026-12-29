@@ -28,7 +28,7 @@ struct KltTrackerConfig {
   bool ransac = true;
   double ransac_threshold_px = 1.0;  // converted to an angle at the image center
   // RANSAC is skipped when the median flow is below this (no geometry to fit).
-  double ransac_min_flow_px = 0.5;
+  double ransac_min_flow_px = kMinEpipolarFlowPx;
 };
 
 class KltTracker : public FeatureTracker {

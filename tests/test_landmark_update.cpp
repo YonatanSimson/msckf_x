@@ -122,6 +122,19 @@ TEST(LandmarkUpdate, ObservationReducesUncertaintyOfLandmarkAndPose) {
   EXPECT_LT((fx.state.P.block<6, 6>(c, c).trace()), (P.block<6, 6>(c, c).trace()));
 }
 
+TEST(LandmarkUpdate, TrackingDriftLoosensOnlyTheDirectionOfTheLandmark) {
+  Fixture fx = withLandmark(true);
+  const Eigen::MatrixXd P = fx.state.P;
+  const int l = fx.state.landmarkIndex(0);
+
+  addTrackingDrift(fx.state, 1e-3);
+
+  Eigen::MatrixXd expected = P;
+  expected(l, l) += 1e-6;
+  expected(l + 1, l + 1) += 1e-6;
+  EXPECT_LT((fx.state.P - expected).norm(), 1e-15);
+}
+
 // With FEJ the whole life of a landmark keeps global position and yaw unobservable: a state whose covariance grows
 // without bound along N keeps that growth through adding the landmark and through its updates.
 TEST(LandmarkUpdate, FejKeepsUnobservableDirectionsUncertain) {
@@ -326,6 +339,17 @@ TEST(Landmarks, FilterFillsTheStateUpToTheLimitAndUsesThem) {
   }
   EXPECT_EQ(most, 5);
   EXPECT_GT(used, 50);
+}
+
+TEST(Landmarks, FilterWithTrackingDriftIsLessSureOfThePose) {
+  MsckfOptions options;
+  options.landmarks.max_landmarks = 30;
+  const double without = runMsckf(options).back().cov_pose.trace();
+
+  options.landmarks.drift_px = 1.0;
+  const double with = runMsckf(options).back().cov_pose.trace();
+
+  EXPECT_GT(with, 1.05 * without);
 }
 
 TEST(Settling, NoLandmarkBeforeAWholeWindowOfSettledImages) {

@@ -49,6 +49,9 @@ struct TrackerFrameStats {
 // Monocular sparse feature tracker on the raw (distorted) image. Owns the
 // camera model's valid-region mask (eroded by a border) and the pixel-to-angle
 // scale at the image centre, shared by every implementation.
+/// Median flow in px below which consecutive images give no epipolar geometry to check against.
+constexpr double kMinEpipolarFlowPx = 0.5;
+
 class FeatureTracker {
  public:
   FeatureTracker(CameraModelPtr camera, int border_px);

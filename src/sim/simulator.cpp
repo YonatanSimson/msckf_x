@@ -5,6 +5,7 @@
 #include <cmath>
 #include <random>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace msckf {
 
@@ -17,7 +18,9 @@ Eigen::Vector3d gaussian3(std::mt19937_64& rng, double sigma) {
 }
 
 // The random sources of a run, each with its own stream of the run's seed.
-enum class Stream : uint32_t { kGyroNoise, kAccNoise, kGyroBiasWalk, kAccBiasWalk, kTurnOnBias, kLandmarks, kPixels };
+enum class Stream : uint32_t {
+  kGyroNoise, kAccNoise, kGyroBiasWalk, kAccBiasWalk, kTurnOnBias, kLandmarks, kPixels, kPixelWalk
+};
 
 std::mt19937_64 stream(uint64_t seed, Stream source) {
   std::seed_seq seq{static_cast<uint32_t>(seed), static_cast<uint32_t>(seed >> 32), static_cast<uint32_t>(source)};
@@ -64,6 +67,7 @@ SimData Simulator::run() const {
   for (int k = 0; k < n_cam; ++k) {
     data.frames.push_back(renderFrame(k / config_.cam_rate, data.landmarks, pixels));
   }
+  if (config_.pixel_walk > 0.0) addTrackingDrift(data.frames);
   return data;
 }
 
@@ -205,6 +209,27 @@ CameraFrame Simulator::renderFrame(double t_cam, const std::vector<Landmark>& la
     frame.observations.push_back(obs);
   }
   return frame;
+}
+
+void Simulator::addTrackingDrift(std::vector<CameraFrame>& frames) const {
+  std::mt19937_64 rng = stream(config_.seed, Stream::kPixelWalk);
+  std::normal_distribution<double> step(0.0, config_.pixel_walk);
+  std::unordered_map<int64_t, Eigen::Vector2d> drift;  // of the tracks alive in the last image
+  for (CameraFrame& frame : frames) {
+    std::unordered_map<int64_t, Eigen::Vector2d> continued;
+    std::vector<Observation> kept;
+    for (Observation& obs : frame.observations) {
+      const auto it = drift.find(obs.landmark_id);
+      Eigen::Vector2d moved = Eigen::Vector2d::Zero();
+      if (it != drift.end()) moved = it->second + Eigen::Vector2d(step(rng), step(rng));
+      obs.uv += moved;
+      if (!camera_->validPixel(obs.uv)) continue;
+      continued[obs.landmark_id] = moved;
+      kept.push_back(obs);
+    }
+    frame.observations.swap(kept);
+    drift.swap(continued);
+  }
 }
 
 }  // namespace msckf

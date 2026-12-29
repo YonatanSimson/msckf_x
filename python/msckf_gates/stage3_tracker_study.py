@@ -23,6 +23,8 @@ from msckf_gates.stage3_repeat_study import Table, ate_table, run_table
 HARD_VICON = ["V1_01", "V1_03", "V2_02", "V2_03"]  # the first is the control
 REFERENCE = "ours"
 KLT = ("--tracker", "klt", "--mask-valid")
+SKIP, BACK = ("--skip-failed-levels",), ("--backward-from-start",)
+PATCH, EPIPOLAR = ("--basalt-type", "patch"), ("--epipolar-px", "1")
 OURS: dict[str, tuple[str, ...]] = {  # tracker_eval options after the sequence's own; the last of a repeated one counts
     REFERENCE: (),
     "ours_fb0.3": ("--fb-dist2", "0.09"),
@@ -31,6 +33,21 @@ OURS: dict[str, tuple[str, ...]] = {  # tracker_eval options after the sequence'
     "ours_dense": ("--grid", "40"),
     "ours_fb0.5_dense": ("--fb-dist2", "0.25", "--grid", "40"),
     "ours_fb1.0_dense": ("--fb-dist2", "1.0", "--grid", "40"),
+    "ours_it20": ("--iterations", "20"),
+    "ours_lv4": ("--levels", "4"),
+    "ours_lv5": ("--levels", "5"),
+    "ours_it20_lv4": ("--iterations", "20", "--levels", "4"),
+    "ours_skip": SKIP,
+    "ours_skip_lv4": (*SKIP, "--levels", "4"),
+    "ours_skip_lv5": (*SKIP, "--levels", "5"),
+    "ours_back": BACK,
+    "ours_skip_lv4_back": (*SKIP, "--levels", "4", *BACK),
+    "ours_patch": PATCH,
+    "ours_patch_skip_lv4_back": (*PATCH, *SKIP, "--levels", "4", *BACK),
+    "ours_patch_epi": (*PATCH, *EPIPOLAR),
+    "ours_patch_skip_lv4": (*PATCH, *SKIP, "--levels", "4"),
+    "ours_patch_skip_lv4_epi": (*PATCH, *SKIP, "--levels", "4", *EPIPOLAR),
+    "ours_skip_lv4_back_epi": (*SKIP, "--levels", "4", *BACK, *EPIPOLAR),
     "klt": KLT,
     "klt_no_ransac": (*KLT, "--no-ransac"),
     "klt_20px": (*KLT, "--min-distance", "20"),
@@ -49,6 +66,15 @@ MODES: dict[str, tuple[str, ...]] = {
     "today": ("--no-fej",),
     "fej": SETTLED,
     "landmarks": (*SETTLED, "--landmarks", "50"),
+    "landmarks_drift0.25": (*SETTLED, "--landmarks", "50", "--landmark-drift", "0.25"),
+    "landmarks_drift0.5": (*SETTLED, "--landmarks", "50", "--landmark-drift", "0.5"),
+    "landmarks_drift1": (*SETTLED, "--landmarks", "50", "--landmark-drift", "1"),
+    "landmarks_drift0.5_1px": (
+        *(*SETTLED, "--landmarks", "50", "--landmark-drift", "0.5"),
+        *("--filter-pixel-sigma", "1"),
+    ),
+    "landmarks_1px": (*SETTLED, "--landmarks", "50", "--filter-pixel-sigma", "1"),
+    "landmarks_x2_1px": (*SETTLED, "--landmarks", "50", "--filter-pixel-sigma", "1", "--filter-imu-noise-scale", "2"),
 }
 
 
@@ -74,13 +100,13 @@ def filter_setting(variant: str, mode: str, out: Path) -> Setting:
     return Setting(f"{variant}_{mode}", (*MODES[mode], "--tracks", str(tracks_path("{sequence}", variant, out))))
 
 
-def ratio_table(table: Table, variants: list[str]) -> str:
-    """Median ATE over that of the reference tracks in the same mode, geometric mean over the sequences."""
-    lines = ["| Tracks | " + " | ".join(MODES) + " |", "| --- |" + " ---: |" * len(MODES)]
+def ratio_table(table: Table, variants: list[str], references: dict[str, str]) -> str:
+    """Median ATE over that of the mode's reference setting, geometric mean over the sequences."""
+    lines = ["| Tracks | " + " | ".join(references) + " |", "| --- |" + " ---: |" * len(references)]
     for variant in variants:
         cells = []
-        for mode in MODES:
-            runs, reference = table[f"{variant}_{mode}"], table[f"{REFERENCE}_{mode}"]
+        for mode, reference_key in references.items():
+            runs, reference = table[f"{variant}_{mode}"], table[reference_key]
             common = [n for n in runs if n in reference]
             ratio = geometric_mean([runs[n].median_m / reference[n].median_m for n in common])
             cells.append(f"{ratio:.2f}x, {sum(runs[n].lost for n in common)} lost")
@@ -93,6 +119,7 @@ def main() -> int:
     ap.add_argument("--dataset", choices=("euroc", "tumvi", "uzh"), default="euroc")
     ap.add_argument("--sequences", nargs="+", default=HARD_VICON, help='parts of the names to run, "" for all')
     ap.add_argument("--variants", nargs="+", choices=[*OURS, *OPENVIO], default=[*OURS, *OPENVIO])
+    ap.add_argument("--modes", nargs="+", choices=list(MODES), default=["today", "fej", "landmarks"])
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--out", default="stage3_tracker_study", help="gate_out subdirectory")
     args = ap.parse_args()
@@ -105,14 +132,17 @@ def main() -> int:
         jobs = [ex.submit(make_tracks, seq, variant, out) for seq in seqs for variant in variants]
     for finished in jobs:
         finished.result()
-    settings = [filter_setting(variant, mode, out) for variant in variants for mode in MODES]
+    settings = [filter_setting(variant, mode, out) for variant in variants for mode in args.modes]
     table, failed = run_table(seqs, settings, args.workers, out)
     report = GateReport("Stage 3 study: parts of the front end")
     report.check("runs failed", failed, "<=", 0)
     status = report.finish(out)
     tracks = {v: {seq.name: tracks_path(seq.name, v, out) for seq in seqs} for v in variants}
-    per_sequence = [ate_table({k: table[k] for v in variants if (k := f"{v}_{mode}")}) for mode in MODES]
-    text = "\n\n".join([ratio_table(table, variants), openvio_tracks.track_table(tracks), *per_sequence])
+    per_sequence = [ate_table({k: table[k] for v in variants if (k := f"{v}_{mode}")}) for mode in args.modes]
+    same_mode = ratio_table(table, variants, {mode: f"{REFERENCE}_{mode}" for mode in args.modes})
+    first_mode = ratio_table(table, variants, {mode: f"{REFERENCE}_{args.modes[0]}" for mode in args.modes})
+    ratios = f"Over ours, same mode\n\n{same_mode}\n\nOver ours, {args.modes[0]}\n\n{first_mode}"
+    text = "\n\n".join([ratios, openvio_tracks.track_table(tracks), *per_sequence])
     with open(out / "report.md", "a") as f:
         f.write(f"\n{text}\n")
     print(text)

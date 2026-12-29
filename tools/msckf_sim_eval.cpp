@@ -5,7 +5,8 @@
 //
 //   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car] [--runs N] [--duration S]
 //                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N]
-//                  [--landmarks N] [--settled-velocity-sigma MPS] [--pixel-noise PX] [--zupt-shake PX]
+//                  [--landmarks N] [--landmark-drift PX] [--settled-velocity-sigma MPS] [--pixel-noise PX]
+//                  [--pixel-walk PX] [--zupt-shake PX]
 //                  [--min-parallax DEG] [--init-scale K]
 //                  [--depth-stats] [--oracle-jacobians] [--oracle-selection] [--filter-noise-scale K]
 //                  [--no-perturb] --out DIR
@@ -38,7 +39,9 @@ struct Args {
   // px. The simulated 1 px white noise alone spreads the disparity to about 3 px; the real tracker stays below 0.5.
   double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
   std::string scenario = "handheld", out = "msckf_sim_out";
+  double landmark_drift_px = 0.0;  // that the filter expects
   int runs = 20, clones = 11, landmarks = 0;
+  double pixel_walk = 0.0;  // tracking drift per image, which the filter does not know of
   double duration = 60.0, pixel_noise = -1.0, min_parallax_deg = filter::UpdateOptions{}.min_parallax_deg;
   double filter_noise_scale = 1.0;  // filter's pixel sigma / simulated
   double init_scale = 1.0;  // scales every initial sigma (SimRunConfig)
@@ -56,6 +59,7 @@ int run(const Args& a) {
   options.state.estimate_time_offset = a.time_offset;
   options.max_clones = a.clones;
   options.landmarks.max_landmarks = a.landmarks;
+  options.landmarks.drift_px = a.landmark_drift_px;
   options.settled_velocity_sigma = a.settled_velocity_sigma;
   options.update.min_parallax_deg = a.min_parallax_deg;
   options.zero_velocity.max_shake_px = a.zupt_shake_px;
@@ -76,6 +80,7 @@ int run(const Args& a) {
     c.duration = a.duration + 2.0;
     c.seed = static_cast<uint64_t>(r);
     if (a.pixel_noise >= 0.0) c.pixel_noise = a.pixel_noise;
+    c.pixel_walk = a.pixel_walk;
     options.update.pixel_noise = std::max(c.pixel_noise, 0.1) * a.filter_noise_scale;
     const Simulator sim(c, makeScenario(scenario, c.duration + 1.0, 1), camera);
     const SimData data = sim.run();
@@ -142,7 +147,9 @@ int main(int argc, char** argv) {
       else if (arg == "--clones") a.clones = std::stoi(next());
       else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
       else if (arg == "--landmarks") a.landmarks = std::stoi(next());
+      else if (arg == "--landmark-drift") a.landmark_drift_px = std::stod(next());
       else if (arg == "--pixel-noise") a.pixel_noise = std::stod(next());
+      else if (arg == "--pixel-walk") a.pixel_walk = std::stod(next());
       else if (arg == "--min-parallax") a.min_parallax_deg = std::stod(next());
       else if (arg == "--zupt-shake") a.zupt_shake_px = std::stod(next());
       else if (arg == "--filter-noise-scale") a.filter_noise_scale = std::stod(next());

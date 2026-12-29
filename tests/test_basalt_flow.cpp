@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <utility>
 
 namespace msckf::vision {
 namespace {
@@ -80,6 +81,100 @@ INSTANTIATE_TEST_SUITE_P(Types, BasaltFlowShift,
                          [](const auto& info) {
                            return info.param == BasaltFlowConfig::Type::kPatch ? "Patch" : "FrameToFrame";
                          });
+
+/// Shows the texture, then the texture moved by shift; returns how many points were tracked to within 0.5 px.
+int trackedAfterJump(const BasaltFlowConfig& cfg, const Eigen::Vector2d& shift) {
+  constexpr int W = 640, H = 480;
+  Eigen::VectorXd k(9);
+  k << 400, 400, 320, 240, 0, 0, 0, 0, 0;
+  BasaltFlowTracker tracker(std::make_shared<PinholeRadtan>(W, H, k), cfg);
+  const cv::Mat tex = texture(W + 200, H + 200, 3);
+  std::map<int64_t, Eigen::Vector2d> start;
+  int good = 0;
+  for (int n = 0; n < 2; ++n) {
+    const cv::Mat M = (cv::Mat_<double>(2, 3) << 1, 0, n * shift.x() - 100, 0, 1, n * shift.y() - 100);
+    cv::Mat frame;
+    cv::warpAffine(tex, frame, M, cv::Size(W, H), cv::INTER_LINEAR, cv::BORDER_REFLECT);
+    frame.convertTo(frame, CV_8U);
+    for (const auto& f : tracker.process(frame)) {
+      if (n == 0) start[f.id] = f.uv;
+      else if (f.age > 0) good += (f.uv - start.at(f.id) - shift).norm() < 0.5;
+    }
+  }
+  return good;
+}
+
+TEST(BasaltFlow, SkippingFailedLevelsKeepsPointsNearTheBorder) {
+  BasaltFlowConfig cfg;
+  cfg.levels = 5;  // the coarsest patch covers most of the image
+  const int dropped_at_any_level = trackedAfterJump(cfg, {1.5, -0.5});
+
+  cfg.skip_failed_levels = true;
+  const int skipping = trackedAfterJump(cfg, {1.5, -0.5});
+
+  EXPECT_GT(skipping, 70);
+  EXPECT_GT(skipping, dropped_at_any_level + 20);
+}
+
+TEST(BasaltFlow, BackwardFromStartKeepsMorePointsInALargeMotion) {
+  BasaltFlowConfig cfg;
+  const int from_new_position = trackedAfterJump(cfg, {20.0, 11.0});
+
+  cfg.backward_from_start = true;
+
+  EXPECT_GT(trackedAfterJump(cfg, {20.0, 11.0}), from_new_position + 5);
+}
+
+TEST(BasaltFlow, BackwardFromStartStillRejectsWrongMatches) {
+  constexpr int W = 640, H = 480;
+  Eigen::VectorXd k(9);
+  k << 400, 400, 320, 240, 0, 0, 0, 0, 0;
+  BasaltFlowConfig cfg;
+  cfg.backward_from_start = true;
+  BasaltFlowTracker tracker(std::make_shared<PinholeRadtan>(W, H, k), cfg);
+  cv::Mat scene, other_scene;
+  texture(W, H, 3).convertTo(scene, CV_8U);
+  texture(W, H, 4).convertTo(other_scene, CV_8U);
+  const size_t detected = tracker.process(scene).size();
+
+  tracker.process(other_scene);
+
+  EXPECT_GT(detected, 70u);
+  EXPECT_LT(tracker.stats().tracked, 5);
+}
+
+/// The scene moves sideways, a square in it also moves down: returns the points tracked in and around the square.
+std::pair<int, int> trackedInAndAroundAMovingSquare(const BasaltFlowConfig& cfg) {
+  constexpr int W = 640, H = 480;
+  const cv::Rect square(240, 160, 160, 160);
+  Eigen::VectorXd k(9);
+  k << 400, 400, 320, 240, 0, 0, 0, 0, 0;
+  BasaltFlowTracker tracker(std::make_shared<PinholeRadtan>(W, H, k), cfg);
+  const cv::Mat tex = texture(W + 200, H + 200, 3);
+  cv::Mat before, after;
+  tex(cv::Rect(100, 100, W, H)).convertTo(before, CV_8U);
+  tex(cv::Rect(96, 100, W, H)).convertTo(after, CV_8U);
+  before(square - cv::Point(4, 5)).copyTo(after(square));
+  tracker.process(before);
+  std::pair<int, int> in_and_around{0, 0};
+  for (const auto& f : tracker.process(after)) {
+    if (f.age == 0) continue;
+    ++(square.contains(cv::Point(f.uv.x(), f.uv.y())) ? in_and_around.first : in_and_around.second);
+  }
+  return in_and_around;
+}
+
+TEST(BasaltFlow, EpipolarCheckDropsWhatMovesOnItsOwn) {
+  BasaltFlowConfig cfg;
+  const auto [in_unchecked, around_unchecked] = trackedInAndAroundAMovingSquare(cfg);
+
+  cfg.epipolar_threshold_px = 1.0;
+  const auto [in, around] = trackedInAndAroundAMovingSquare(cfg);
+
+  EXPECT_GE(in_unchecked, 5);
+  EXPECT_LE(in, 1);
+  EXPECT_GE(around, around_unchecked - 5);
+}
 
 TEST(BasaltFlow, MasksTheValidRegionWhenAsked) {
   // Double Sphere with a short focal length: the sensor corners lie outside

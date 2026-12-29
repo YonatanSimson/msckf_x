@@ -376,7 +376,7 @@ class FlowImpl : public FlowImplBase {
         out.failed[id] = {TrackResult::kFailed, std::numeric_limits<float>::quiet_NaN()};
         continue;
       }
-      Eigen::AffineCompact2f transform_1_recovered = transform_2;
+      Eigen::AffineCompact2f transform_1_recovered = config.backward_from_start ? transform_1 : transform_2;
 
       valid = patch_mode() ? trackPointPatch(pyr_1, patches.at(id), transform_1_recovered)
                            : trackPoint(pyr_2, pyr_1, transform_2, transform_1_recovered);
@@ -413,52 +413,39 @@ class FlowImpl : public FlowImplBase {
   // FrameToFrameOpticalFlow::trackPoint: the patch is taken from the old image.
   inline bool trackPoint(const Pyramid& old_pyr, const Pyramid& pyr, const Eigen::AffineCompact2f& old_transform,
                          Eigen::AffineCompact2f& transform) const {
-    bool patch_valid = true;
-
     transform.linear().setIdentity();
-
-    for (int level = config.levels; level >= 0 && patch_valid; level--) {
+    const bool valid = trackCoarseToFine(pyr, transform, [&](int level) {
       const Scalar scale = 1 << level;
-
-      transform.translation() /= scale;
-
-      PatchT p(old_pyr.lvl(level), old_transform.translation() / scale);
-
-      patch_valid &= p.valid;
-      if (patch_valid) {
-        // Perform tracking on current level
-        patch_valid &= trackPointAtLevel(pyr.lvl(level), p, transform);
-      }
-
-      transform.translation() *= scale;
-    }
-
+      return PatchT(old_pyr.lvl(level), old_transform.translation() / scale);
+    });
     transform.linear() = old_transform.linear() * transform.linear();
-
-    return patch_valid;
+    return valid;
   }
 
   // PatchOpticalFlow::trackPoint: the patches are those of the detection frame.
-  inline bool trackPointPatch(const Pyramid& pyr, const std::vector<PatchT, Eigen::aligned_allocator<PatchT>>& patch_vec,
+  inline bool trackPointPatch(const Pyramid& pyr,
+                              const std::vector<PatchT, Eigen::aligned_allocator<PatchT>>& patch_vec,
                               Eigen::AffineCompact2f& transform) const {
-    bool patch_valid = true;
+    return trackCoarseToFine(pyr, transform, [&](int level) -> const PatchT& { return patch_vec[level]; });
+  }
 
-    for (int level = config.levels; level >= 0 && patch_valid; level--) {
+  // Aligns patch_at(level) from the coarsest level down to full resolution. A failed level loses the point, or with
+  // skip_failed_levels passes its starting position on to the next finer one.
+  template <typename PatchAt>
+  bool trackCoarseToFine(const Pyramid& pyr, Eigen::AffineCompact2f& transform, const PatchAt& patch_at) const {
+    for (int level = config.levels; level >= 0; level--) {
       const Scalar scale = 1 << level;
-
-      transform.translation() /= scale;
-
-      const auto& p = patch_vec[level];
-      patch_valid &= p.valid;
-      if (patch_valid) {
-        // Perform tracking on current level
-        patch_valid &= trackPointAtLevel(pyr.lvl(level), p, transform);
+      const PatchT& p = patch_at(level);
+      Eigen::AffineCompact2f aligned = transform;
+      aligned.translation() /= scale;
+      if (p.valid && trackPointAtLevel(pyr.lvl(level), p, aligned)) {
+        aligned.translation() *= scale;
+        transform = aligned;
+      } else if (level == 0 || !config.skip_failed_levels) {
+        return false;
       }
-
-      transform.translation() *= scale;
     }
-
-    return patch_valid;
+    return true;
   }
 
   inline bool trackPointAtLevel(const Image<const uint16_t>& img_2, const PatchT& dp,
@@ -524,6 +511,28 @@ BasaltFlowTracker::BasaltFlowTracker(CameraModelPtr camera, const BasaltFlowConf
 
 BasaltFlowTracker::~BasaltFlowTracker() = default;
 
+void BasaltFlowTracker::dropEpipolarOutliers() {
+  std::vector<TrackedFeature> kept;
+  std::vector<size_t> kept_src;
+  for (size_t i = 0; i < features_.size(); ++i) {
+    const auto it = impl_->transforms.find(features_[i].id);
+    if (it == impl_->transforms.end()) continue;
+    TrackedFeature f = features_[i];
+    f.uv = it->second.translation().cast<double>();
+    f.flow = f.uv - features_[i].uv;
+    if (!features_[i].bearing.allFinite() || !camera_->unproject(f.uv, f.bearing)) continue;
+    kept.push_back(f);
+    kept_src.push_back(i);
+  }
+  updateMedianFlow(kept);
+  const size_t first_new = dropped_.size();
+  rejectEpipolarOutliers(kept, kept_src, config_.epipolar_threshold_px, kMinEpipolarFlowPx);
+  for (size_t i = first_new; i < dropped_.size(); ++i) {
+    impl_->flow->erase(dropped_[i].last.id);
+    impl_->transforms.erase(dropped_[i].last.id);
+  }
+}
+
 const std::vector<TrackedFeature>& BasaltFlowTracker::process(const cv::Mat& image_in) {
   const auto t0 = std::chrono::steady_clock::now();
   cv::Mat gray = image_in;
@@ -568,6 +577,7 @@ const std::vector<TrackedFeature>& BasaltFlowTracker::process(const cv::Mat& ima
       }
     }
     impl_->transforms = std::move(step.tracked);
+    if (config_.epipolar_threshold_px > 0) dropEpipolarOutliers();
   }
 
   // 3. Detect in empty cells.

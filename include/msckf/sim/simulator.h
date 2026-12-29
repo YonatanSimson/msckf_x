@@ -38,6 +38,7 @@ struct SimConfig {
   Eigen::Vector3d p_IC = Eigen::Vector3d(0.05, -0.03, 0.02);
   double time_offset = 0.0;  // t_d, with t_imu = t_cam + t_d
   double pixel_noise = 1.0;  // px, per axis
+  double pixel_walk = 0.0;   // px per image and axis: tracking drift, a random walk from where a track starts
   double max_depth = 40.0;   // m, observations beyond this are dropped
 
   // Landmarks: ground plane z = 0, four walls around the trajectory and an
@@ -118,6 +119,8 @@ class Simulator {
   void addStreetCorridor(std::vector<Landmark>& out, std::mt19937_64& rng) const;
   CameraFrame renderFrame(double t_cam, const std::vector<Landmark>& landmarks,
                           std::mt19937_64& rng) const;
+  /// Moves the observations by config_.pixel_walk's random walk, one walk per uninterrupted track.
+  void addTrackingDrift(std::vector<CameraFrame>& frames) const;
 
   SimConfig config_;
   TrajectoryPtr trajectory_;

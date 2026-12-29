@@ -147,6 +147,7 @@ Msckf::SpentTracks Msckf::takeSpentTracks() {
 
 void Msckf::updateLandmarks(const std::vector<FeatureTrack>& observations, const std::vector<FeatureTrack>& candidates,
                             FrameResult* result) {
+  addTrackingDrift(state_, options_.landmarks.drift_px / pixelsPerRadian(*camera_));
   landmarkUpdate(state_, *camera_, observations, options_.update, &result->landmarks);
   removeBadLandmarks(state_, options_.landmarks, &result->landmarks);
   for (const FeatureTrack& track : candidates) {

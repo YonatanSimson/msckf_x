@@ -35,6 +35,16 @@ struct BasaltFlowConfig {
   // (eroded by border_px) and do not detect there.
   bool mask_valid_region = false;
   int border_px = 8;
+  // Not in Basalt: skip a coarser pyramid level where the alignment fails, mostly because the patch reaches over the
+  // image border, instead of losing the point. Full resolution must always succeed.
+  bool skip_failed_levels = false;
+  // Not in Basalt: the backward pass starts at the old position instead of the new one. It then tests the match and
+  // not whether the whole motion can be found a second time. No use with kPatch: the detection patch always finds
+  // itself at the old position, so nothing would be tested.
+  bool backward_from_start = false;
+  // Not in Basalt: drop the points off the epipolar geometry between consecutive images by more than this, px at the
+  // image center (FeatureTracker::rejectEpipolarOutliers). 0 turns it off.
+  double epipolar_threshold_px = 0.0;
 };
 
 class BasaltFlowTracker : public FeatureTracker {
@@ -50,6 +60,9 @@ class BasaltFlowTracker : public FeatureTracker {
   struct Impl;
 
  private:
+  /// Drops the tracked points off the epipolar geometry between the last image and this one.
+  void dropEpipolarOutliers();
+
   BasaltFlowConfig config_;
   std::unique_ptr<Impl> impl_;
 };

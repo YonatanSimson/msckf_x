@@ -36,7 +36,7 @@
 // --constant-velocity, --window, --levels, --max-features, --min-distance, --quality, --block-size)
 // or --tracker basalt (our vendored Basalt flow, BasaltFlowTracker, the adopted front end:
 // --basalt-type frame_to_frame|patch, --grid, --fb-dist2, --pattern, --iterations, --levels,
-// --mask-valid).
+// --mask-valid, --skip-failed-levels, --backward-from-start, --epipolar-px).
 //
 // tracks (no ground truth): writes every observation of every track
 // (tracks.csv: frame, t_ns, track, u, v) and the tracker's valid-region mask
@@ -96,7 +96,8 @@ struct Args {
   double time_offset = 0.0;  // t_d: ground truth is looked up at t_cam + t_d
   std::string tracker_type = "klt";  // tracks mode: klt or basalt
   vision::BasaltFlowConfig basalt;   // --basalt-type, --grid, --fb-dist2, --pattern, --iterations, --levels,
-                                     // --mask-valid
+                                     // --mask-valid, --skip-failed-levels, --backward-from-start,
+                                     // --epipolar-px
   vision::KltTrackerConfig tracker;  // --fb-px, --ransac-px, --no-ransac, --window, --levels,
                                      // --max-features, --min-distance, --quality
   int max_frames = 0;        // 0: all
@@ -757,6 +758,9 @@ int main(int argc, char** argv) {
       else if (arg == "--pattern") a.basalt.pattern = std::stoi(next());
       else if (arg == "--iterations") a.basalt.max_iterations = std::stoi(next());
       else if (arg == "--mask-valid") a.basalt.mask_valid_region = true;
+      else if (arg == "--epipolar-px") a.basalt.epipolar_threshold_px = std::stod(next());
+      else if (arg == "--skip-failed-levels") a.basalt.skip_failed_levels = true;
+      else if (arg == "--backward-from-start") a.basalt.backward_from_start = true;
       else throw std::invalid_argument("unknown argument " + arg);
     }
     if (a.mode == "euroc" || a.mode == "aprilgrid") return runEuroc(a);

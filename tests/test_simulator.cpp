@@ -209,6 +209,30 @@ TEST_P(SimulatorTest, CameraObservationsMatchIndependentProjection) {
   }
 }
 
+TEST(Simulator, TrackingDriftGrowsWithTheAgeOfATrack) {
+  SimConfig config = defaultSimConfig(Scenario::kHandheld);
+  config.duration = 10.0;
+  config.pixel_noise = 0.0;
+  config.pixel_walk = 0.25;
+  const SimData data = Simulator(config, makeScenario(Scenario::kHandheld, 11.0, 1), eurocPinhole()).run();
+
+  std::map<int64_t, std::pair<size_t, int>> last_seen;  // landmark -> image, age
+  std::map<int, std::pair<double, int>> by_age;         // age -> sum of squares per axis, count
+  for (size_t k = 0; k < data.frames.size(); ++k) {
+    for (const Observation& o : data.frames[k].observations) {
+      const auto it = last_seen.find(o.landmark_id);
+      const int age = it != last_seen.end() && it->second.first + 1 == k ? it->second.second + 1 : 0;
+      last_seen[o.landmark_id] = {k, age};
+      by_age[age].first += (o.uv - o.uv_true).squaredNorm() / 2.0;
+      ++by_age[age].second;
+    }
+  }
+
+  EXPECT_EQ(by_age[0].first, 0.0);
+  EXPECT_NEAR(std::sqrt(by_age[4].first / by_age[4].second), 0.5, 0.05);
+  EXPECT_NEAR(std::sqrt(by_age[16].first / by_age[16].second), 1.0, 0.1);
+}
+
 TEST(SimulatorScenarios, CartIsPlanarWithExactStops) {  // and pushed: speed surges while moving
   const TrajectoryPtr traj = makeScenario(Scenario::kCart, 120.0, 3);
   double max_speed = 0.0, max_dz = 0.0, stopped_time = 0.0;

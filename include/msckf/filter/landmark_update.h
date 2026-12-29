@@ -14,6 +14,10 @@ namespace msckf::filter {
 struct LandmarkOptions {
   int max_landmarks = 0;            ///< in the state; 0 keeps none
   int max_rejections = 2;           ///< gate failures in a row that remove one
+  /// px per image: how far the tracker slides over the scene, as a random walk. Without it the filter counts one
+  /// drifting track as independent evidence in every image, and gets too sure of its yaw. Approximate: converted to
+  /// an angle at the image center, and taken as seen from the anchor, so too large once the camera has come closer.
+  double drift_px = 0.0;
   double max_depth_change = 0.3;    ///< with FEJ: relative change of rho from its first estimate that removes one
 };
 
@@ -25,6 +29,10 @@ struct LandmarkStats {
   int rejected_chi2 = 0;
   double nis = 0.0;  ///< sum over the used observations (E = 2 each)
 };
+
+/// Tracking drift since the last image that updated the landmarks: adds a random walk step to the direction of every
+/// landmark, in radians. None is added while the device stands still.
+void addTrackingDrift(FilterState& s, double sigma_rad);
 
 /// Kalman update with one image's observations of known landmarks, at the newest clone: two rows each, gated one by
 /// one. Tracks hold one observation each, and their ids must be landmarks'.

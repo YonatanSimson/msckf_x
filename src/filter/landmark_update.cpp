@@ -101,6 +101,12 @@ Eigen::MatrixXd withLandmarkColumns(const Eigen::MatrixXd& H, int at) {
 
 }  // namespace
 
+void addTrackingDrift(FilterState& s, double sigma_rad) {
+  for (size_t i = 0; i < s.landmarks().size(); ++i) {
+    s.P.diagonal().segment<2>(s.landmarkIndex(i)).array() += sigma_rad * sigma_rad;  // x/z and y/z, not the depth
+  }
+}
+
 void landmarkUpdate(FilterState& s, const CameraModel& camera, const std::vector<FeatureTrack>& seen,
                     const UpdateOptions& options, LandmarkStats* stats) {
   const double sigma2 = options.pixel_noise * options.pixel_noise;

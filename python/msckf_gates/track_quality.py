@@ -70,7 +70,10 @@ def first_rows(track: np.ndarray) -> np.ndarray:
     return np.searchsorted(track, track, side="left")
 
 
-def epipolar_drift(tracks: Tracks, camera: Camera, poses: np.ndarray) -> Drift:
+def drift_per_observation(
+    tracks: Tracks, camera: Camera, poses: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Age, distance from the epipolar line in px and image index, where the camera moved enough since the start."""
     first = first_rows(tracks.track)
     rays = camera.normalized(tracks.uv)
     here_from_first = np.linalg.inv(poses[tracks.image]) @ poses[tracks.image[first]]
@@ -80,7 +83,12 @@ def epipolar_drift(tracks: Tracks, camera: Camera, poses: np.ndarray) -> Drift:
     usable = np.linalg.norm(baseline, axis=1) > MIN_BASELINE_M
     distance = np.abs(np.sum(line * rays, axis=1)[usable]) / np.linalg.norm(line[usable, :2], axis=1)
     age = tracks.image - tracks.image[first]
-    return Drift(age[usable], camera.K[0, 0] * distance)
+    return age[usable], camera.K[0, 0] * distance, tracks.image[usable]
+
+
+def epipolar_drift(tracks: Tracks, camera: Camera, poses: np.ndarray) -> Drift:
+    age, distance, _ = drift_per_observation(tracks, camera, poses)
+    return Drift(age, distance)
 
 
 def predicted_pixels(tracks: Tracks, camera: Camera, poses: np.ndarray) -> np.ndarray:

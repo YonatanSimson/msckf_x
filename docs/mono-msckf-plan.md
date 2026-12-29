@@ -1089,6 +1089,63 @@ Whole-run ATE, geometric mean over the sequences both finished, count in bracket
   LaMAria our noise was chosen on the same recordings. OpenVINS and sqrtVINS ran their EuRoC settings with the datasheet noise there.
 - **Landmarks are not a clear gain on corrected LaMAria:** 0.97x of ours without them, better on 7 of 13.
 
+### Fewer lost features, and overconfident landmarks (2026-12-29)
+
+Options of the vendored flow, all off by default (then its output is byte-identical to before): `--skip-failed-levels`,
+`--backward-from-start`, `--epipolar-px` (the KLT's RANSAC check). "New options" below: the first two and 4 levels.
+ATE over that of the current tracker, 50 landmarks, median of 3 runs, EuRoC (`stage3_tracker_study`):
+
+| Matching | Hard Vicon | Easy Vicon | Machine Hall | All 11 |
+|---|---:|---:|---:|---:|
+| Previous image, new options | 0.66x | 0.95x | 1.15x | 0.94x |
+| Previous image, new options, 1 px epipolar check | 0.65x | 0.91x | 1.03x | 0.88x |
+| Detection image (`--basalt-type patch`) | 0.50x | 1.09x | 1.35x | 0.97x |
+| Detection image, 1 px epipolar check | 0.71x | 1.16x | 1.13x | 1.00x |
+| Detection image, skipping levels, 4 levels | 0.39x | 1.16x | 1.24x | 0.89x |
+| Detection image, skipping levels, 4 levels, check | 0.55x | 1.12x | 1.28x | 0.98x |
+
+- **Candidate: previous image, new options, 1 px check.** 0.88x on EuRoC, 0.87x on TUM-VI, 1.05x on UZH-FPV, 0.94x over
+  all 41, better on 23, no run lost. Without the check 0.95x on TUM-VI and 1.05x on UZH-FPV.
+- **Not conclusive.** It was picked from many variants on EuRoC, where the detection image with 4 levels is as good. The
+  3 runs vary the filter's noise on the same tracks. TUM-VI is 0.94x without slides3 (0.33x).
+- Against OpenVIO (one run): 0.97x on EuRoC, 0.98x on TUM-VI (was 1.11x and 1.12x), 0.71x on UZH-FPV (was 0.68x).
+- **Worse on:** MH_01 (2.08x), UZH-FPV indoor_forward_5 (2.20x) and the indoor 45 degree flights (1.17x), TUM-VI
+  corridor3 (1.47x) and corridor4 (1.38x).
+- More iterations or levels alone: only the tracks were scored, on 5 EuRoC sequences. Iterations barely change the loss.
+  More levels lose features whose coarse patch leaves the image.
+- `--backward-from-start` tests nothing with the detection image: its patch always finds itself.
+
+Current tracker to candidate, one run per sequence (`stage3_consistency`; NEES per degree of freedom, median):
+
+| Dataset | ARE, deg | NEES yaw | NEES position |
+|---|---:|---:|---:|
+| EuRoC | 1.30 to 1.32 | 4.6 to 4.3 | 4.6 to 5.1 |
+| TUM-VI | 1.49 to 1.60 | 2.0 to 3.1 | 1.8 to 1.7 |
+| UZH-FPV | 1.31 to 1.46 | 7.7 to 10.1 | 2.8 to 4.2 |
+
+**Landmarks make the filter overconfident.** The yaw NEES on EuRoC goes from 0.8 to 4.6 (median), in the Machine Hall
+from 1.0 to 9.8. A lower pixel noise makes it worse.
+
+**One possible cause: tracking drift.** Simulated handheld motion, 6 runs of 60 s, 0.3 px noise, the filter expecting
+2 px. With a random walk of 0.25 px per image on the tracks (`msckf_sim_eval --pixel-walk`) the rotation NEES goes from
+0.57 to 2.96; without landmarks it stays at 0.59. `--landmark-drift PX` adds that walk to the direction of each
+landmark: NEES 0.65, and the position error falls from 0.068 to 0.031 m. On EuRoC, current tracks:
+
+| Expected drift, px per image | ATE | ARE, deg | NEES yaw, median / worst | NEES position |
+|---|---:|---:|---:|---:|
+| none | 1.00x | 1.30 | 4.6 / 33 | 4.6 / 28 |
+| 0.25 | 1.10x | 1.31 | 0.9 / 13 | 3.0 / 19 |
+| 0.5 | 1.10x | 1.31 | 0.7 / 9 | 2.4 / 16 |
+| 1 | 1.10x | 1.31 | 0.8 / 8 | 2.0 / 13 |
+
+- **On real data it only widens the claimed uncertainty.** The errors do not fall as in simulation, so drift
+  is not shown to be the cause. Ground truth, calibration and IMU errors are not ruled out.
+- ATE 1.22x to 1.29x in the Machine Hall, 0.89x to 0.92x in the hard Vicon rooms.
+- With the candidate's tracks and 1 px of noise the Machine Hall's yaw NEES stays at 11.3 (ATE 0.99x, 0.88x without).
+- UZH-FPV's indoor 45 degree flights: 1.02x to 1.07x, with the candidate's tracks 1.22x to 1.30x. The yaw NEES
+  there is 7.6 without landmarks already.
+- Not run on TUM-VI, LaMAria and the other flights. All of this stays off by default.
+
 ### UZH-FPV: the IMU noise (2026-12-26)
 
 **Cause of the divergences.** The dataset's published densities are 0.05 rad/s/sqrt(Hz) and 0.1 m/s^2/sqrt(Hz), and we inflated them x4. At rest the 16 flights show 0.00007-0.00012 and 0.0009-0.0014 (`python/imu_rest_noise.py`, the quietest 2 s; it gives about EuRoC's published values on MH_05 and V1_03). With noise that large the filter hardly trusts the gyro, and its chi-square gate rejects almost nothing.

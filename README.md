@@ -108,6 +108,11 @@ than half of its lost features again.
 - [x] Window of 20 images and 150 landmarks: 0.92x on EuRoC, 1.00x on TUM-VI, 0.99x on UZH-FPV, but 43 ms per image on
   MH_05 instead of 11. 11 images and 50 landmarks stay
 - [ ] Lose fewer features in fast motion: more iterations and levels, brightness correction, gyro prediction
+- [x] Tracker options that lose fewer features (with landmarks), ATE over that of the current tracker: 0.88x on EuRoC,
+  0.87x on TUM-VI, 1.05x on UZH-FPV. Level with OpenVIO on the first two. Off by default
+- [ ] Decide on them as default: rotation and UZH-FPV's 45 degree flights (1.17x) get worse. LaMAria is not run
+- [ ] Find why landmarks make the filter overconfident (yaw NEES 0.8 to 4.6 on EuRoC). `--landmark-drift` widens the
+  uncertainty but costs accuracy (1.10x)
 - [x] Review the tracker study, track quality and comparison code
 - [ ] A median of repeated OpenVINS runs on EuRoC
 - [ ] Decide if landmarks become the default
