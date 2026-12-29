@@ -65,12 +65,16 @@ def tracks_path(seq: Sequence, version: str, out: Path) -> Path:
 
 
 def export(seq: Sequence, version: str, out: Path) -> None:
-    tracks = tracks_path(seq, version, out)
+    export_with(seq, VERSIONS[version], tracks_path(seq, version, out))
+
+
+def export_with(seq: Sequence, changes: tuple[str, ...], tracks: Path) -> None:
+    """OpenVIO's tracks with changes to its settings (section.key=value)."""
     tracks.parent.mkdir(parents=True, exist_ok=True)
     tracks.unlink(missing_ok=True)
     partial = tracks.with_suffix(".partial")
     config, settings = config_of(seq)
-    overrides = [o.removeprefix("--") for o in options(settings)] + [FULL_FROM_START, *VERSIONS[version]]
+    overrides = [o.removeprefix("--") for o in options(settings)] + [FULL_FROM_START, *changes]
     with prepared(seq, tracks.parent / "prepare.log"):
         exporter = tool("openvio_tracks/openvio_tracks")
         run([exporter, prepared_dir(seq), config, partial, *overrides], log=tracks.parent / "run.log")
@@ -79,16 +83,21 @@ def export(seq: Sequence, version: str, out: Path) -> None:
 
 def summary_table(seqs: list[Sequence], out: Path) -> str:
     """Our tracks next to the exported ones."""
+    versions = {v: {seq.name: tracks_path(seq, v, out) for seq in seqs} for v in VERSIONS}
+    return track_table({"ours": {seq.name: sequences.tracks_csv(seq) for seq in seqs}} | versions)
+
+
+def track_table(tracks: dict[str, dict[str, Path]]) -> str:
+    """Summaries of tracks.csv files given by label and sequence name."""
     lines = [
         "| Sequence | Tracks | Features | Fewest | Mean length | In long tracks |",
         "|---|---|---:|---:|---:|---:|",
     ]
-    for seq in seqs:
-        paths = {"ours": sequences.tracks_csv(seq)} | {v: tracks_path(seq, v, out) for v in VERSIONS}
-        for label, path in paths.items():
-            s = summarize(path)
+    for name in next(iter(tracks.values())):
+        for label, paths in tracks.items():
+            s = summarize(paths[name])
             lines.append(
-                f"| {seq.name} | {label} | {s.features:.0f} | {s.fewest} | {s.mean_length:.1f} | {s.long_share:.0%} |"
+                f"| {name} | {label} | {s.features:.0f} | {s.fewest} | {s.mean_length:.1f} | {s.long_share:.0%} |"
             )
     return "\n".join(lines)
 

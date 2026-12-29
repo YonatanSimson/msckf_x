@@ -996,6 +996,99 @@ No run was lost. Ours and KLT start at the same time and are scored over the sam
 
 **Next.** Find which part gives the gain, feature count included, then change our front end and check all datasets.
 
+### Tracker study: the current tracker stays (2026-12-29)
+
+`msckf_gates.stage3_tracker_study`, 41 sequences, 50 landmarks. Median ATE over that of the current tracker (geometric
+mean):
+
+| Tracker | EuRoC | TUM-VI | UZH-FPV | V1_03, V2_02, V2_03 |
+| --- | ---: | ---: | ---: | ---: |
+| 1.0 px forward-backward check (now 0.2 px) | 1.09x | 0.96x | 0.96x | 0.61x |
+| 1.0 px check, denser grid | 1.19x | same | 1.20x | 0.63x |
+| OpenCV KLT | 1.34x | 2.17x (3 runs lost) | 1.40x | 0.51x |
+
+On TUM-VI the denser grid is the one already in use, so both 1.0 px rows are the same run there.
+
+- **Decision: keep the current tracker.** The best alternative is level over all 41 (0.99x). It loses 2 TUM-VI runs
+  without FEJ and 3 with FEJ only.
+- Longer tracks help the hard Vicon rooms and hurt the Machine Hall (1.65x to 2.01x). The cause is open.
+
+### Lost and drifting features (2026-12-29)
+
+`msckf_gates.stage3_track_quality` scores tracks on EuRoC with ground-truth poses. Loss: a feature that the true rotation
+puts inside the next image is missing there. Drift: distance from the epipolar line of the first sighting.
+
+| Tracker | Lost in view per image, hard Vicon / Machine Hall | Over 3 px off after 10 images, hard Vicon / Machine Hall |
+|---|---:|---:|
+| Ours (Basalt's; visloc the same) | 37 % / 8.6 % | **11 % / 7 %** |
+| Ours with a 1.0 px check | 24 % / 4.5 % | 15 % / 10 % |
+| Our OpenCV KLT | **19 % / 2.8 %** | 18 % / 12 % |
+| OpenVIO, tracker only | 22 % / 6.3 % | 30 % / 16 % |
+| OpenVIO with re-finding | 22 % / 5.6 % | 30 % / 17 % |
+| OKVIS2 | 23 % / 14 %, of it 12 / 9 found again | 19 % / 9 % |
+
+- **Our copy of Basalt's flow is right:** Basalt's own module and visloc give the same numbers.
+- **Ours loses features early.** The 0.2 px forward-backward check drops 34 % per image on V1_03 and 47 % on V2_03. Above
+  30 px per image ours loses 93 %, OpenVIO 48 %, OKVIS2 38 % (hard Vicon rooms).
+- **Ours drifts least, partly by selection:** it drops the hard features, so its survivors come from easier moments. In
+  the Machine Hall it keeps more accurate old features than OpenVIO: 24493 against 19783 at 20 images. In the hard Vicon
+  rooms it is 4611 against 5503.
+- **OKVIS2 finds more than half of its lost features again** by matching descriptors to its map (one camera, no loop
+  closures here). It can match two keypoints to one landmark: the first counts.
+- **OpenVIO's re-finding changes little here:** 21.7 instead of 21.8 % lost.
+- **Limits:** drift includes the error of the ground truth and sees one direction. Occlusions count as losses. The easy
+  Vicon rooms do not tell trackers apart: V1_01 has 42 to 50 % over 3 px for all of them, so its ground truth is off.
+- **OpenVIO has no gyro prediction.** Its check is 0.5 px, with up to 30 iterations, and it corrects brightness.
+
+### Longer window and more landmarks: no change (2026-12-29)
+
+`stage3_repeat_study`, `gate_out/stage3_window_landmarks_euroc`. Median ATE over that of 11 images and 50 landmarks:
+
+| Tracks | 20 images, 50 landmarks | 11 images, 150 landmarks | 20 images, 150 landmarks |
+| --- | ---: | ---: | ---: |
+| Ours | 0.98x | 0.97x | **0.92x** |
+
+- With both, ours is at 0.88x OpenVINS, 0.89x sqrtVINS, 1.02x OpenVIO and 0.96x visloc. It is better than with 11 images and
+  50 landmarks on 6 of 11 sequences.
+- V1_03 gains (0.150 to 0.105 m) but its runs spread from 0.100 to 0.197 m. V2_02 and V2_03 do not gain.
+- A landmark needs a track over the whole window. On V2_03 20 images leave 7 landmarks on average, 11 images leave 12.
+- On OpenVIO's tracks both changes give no gain (1.177x against 1.154x).
+- **Cost, idle machine:** V1_02 6.8 to 12.7 ms per image. MH_05 10.6 to 43 ms, 36 % of its images over the 50 ms budget.
+
+The same on the other datasets, over 11 images and 50 landmarks:
+
+| Dataset | 20 images, 50 landmarks | 20 images, 150 landmarks |
+| --- | ---: | ---: |
+| TUM-VI (14) | 1.08x | 1.00x |
+| UZH-FPV (16) | 0.99x | 0.99x |
+
+- TUM-VI is mixed: corridor2 0.427 to 0.145 m, slides1 0.334 to 0.758 m, corridor3 0.068 to 0.131 m.
+- No run was lost. Over all 41 sequences both changes together give 0.97x.
+- **Decision: keep 11 images and 50 landmarks.** 3 % does not pay for up to 4x the time per image.
+
+### Comparison with the four other systems (2026-12-29)
+
+`msckf_gates.stage3_full_comparison`. Our filter with 50 landmarks (median of 3 varied runs) over the others (one run).
+Whole-run ATE, geometric mean over the sequences both finished, count in brackets:
+
+| Dataset | OpenVINS | sqrtVINS | OpenVIO | visloc |
+| --- | ---: | ---: | ---: | ---: |
+| EuRoC | 0.95x (11) | 0.98x (10) | 1.11x (11) | 1.04x (11) |
+| TUM-VI | 0.71x (10) | 0.51x (14) | 1.11x (14) | 0.62x (14) |
+| UZH-FPV | 0.85x (16) | 0.70x (6) | 0.68x (16) | 0.85x (16) |
+| LaMAria, raw IMU, R_01 to R_03 | 0.60x (3) | 0.67x (2) | 0.70x (3) | 0.57x (3) |
+| LaMAria, corrected IMU, R_01 to R_13 | 0.52x (13) | 0.53x (11) | 0.92x (13) | 0.42x (12) |
+
+- **Better than OpenVINS on TUM-VI and UZH-FPV, level on EuRoC.** On EuRoC ours is better on 5 of 11. The ratio depends
+  on the OpenVINS run: 0.95x with three benchmark runs, 1.07x with that of 2026-10-20 (MH_04 0.043 instead of 0.156 m).
+  Next: a median of repeated OpenVINS runs.
+- **OpenVIO is the one to beat:** ahead on EuRoC and TUM-VI.
+- **Ours lost no run.** OpenVINS lost 2 and gave no result on 2 (TUM-VI).
+- **The ground-truth bias prior does not matter on EuRoC:** from zero biases 0.96x, 0.98x, 1.11x and 1.04x.
+- **Not like for like:** the others start later and are scored over less, except visloc, which starts earlier. On
+  LaMAria our noise was chosen on the same recordings. OpenVINS and sqrtVINS ran their EuRoC settings with the datasheet noise there.
+- **Landmarks are not a clear gain on corrected LaMAria:** 0.97x of ours without them, better on 7 of 13.
+
 ### UZH-FPV: the IMU noise (2026-12-26)
 
 **Cause of the divergences.** The dataset's published densities are 0.05 rad/s/sqrt(Hz) and 0.1 m/s^2/sqrt(Hz), and we inflated them x4. At rest the 16 flights show 0.00007-0.00012 and 0.0009-0.0014 (`python/imu_rest_noise.py`, the quietest 2 s; it gives about EuRoC's published values on MH_05 and V1_03). With noise that large the filter hardly trusts the gyro, and its chi-square gate rejects almost nothing.
