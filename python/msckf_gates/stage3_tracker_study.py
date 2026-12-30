@@ -25,6 +25,7 @@ REFERENCE = "ours"
 KLT = ("--tracker", "klt", "--mask-valid")
 SKIP, BACK = ("--skip-failed-levels",), ("--backward-from-start",)
 PATCH, EPIPOLAR = ("--basalt-type", "patch"), ("--epipolar-px", "1")
+CANDIDATE = (*SKIP, "--levels", "4", *BACK, *EPIPOLAR)
 OURS: dict[str, tuple[str, ...]] = {  # tracker_eval options after the sequence's own; the last of a repeated one counts
     REFERENCE: (),
     "ours_fb0.3": ("--fb-dist2", "0.09"),
@@ -47,7 +48,7 @@ OURS: dict[str, tuple[str, ...]] = {  # tracker_eval options after the sequence'
     "ours_patch_epi": (*PATCH, *EPIPOLAR),
     "ours_patch_skip_lv4": (*PATCH, *SKIP, "--levels", "4"),
     "ours_patch_skip_lv4_epi": (*PATCH, *SKIP, "--levels", "4", *EPIPOLAR),
-    "ours_skip_lv4_back_epi": (*SKIP, "--levels", "4", *BACK, *EPIPOLAR),
+    "ours_skip_lv4_back_epi": CANDIDATE,
     "klt": KLT,
     "klt_no_ransac": (*KLT, "--no-ransac"),
     "klt_20px": (*KLT, "--min-distance", "20"),

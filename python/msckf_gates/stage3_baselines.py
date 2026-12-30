@@ -174,17 +174,22 @@ def run_and_score(system: str, seq: Sequence, out: Path, ports: "Queue[int]", re
     d = out / system / seq.name
     if reuse and (d / "eval" / "metrics.csv").exists():
         return ""
+    return run_config(system, config_arg(system, seq, out), seq, d, ports)
+
+
+def run_config(system: str, config: str, seq: Sequence, d: Path, ports: "Queue[int]") -> str:
+    """Runs the system with a config, into d, and scores it; returns the failure, empty on success."""
     try:
         bag = ensure_bag(seq)
         port = ports.get()
         try:
-            run([REPO / "scripts" / "baselines" / "run_baseline.sh", system, config_arg(system, seq, out), bag, d,
+            run([REPO / "scripts" / "baselines" / "run_baseline.sh", system, config, bag, d,
                  BAG_START_S.get(seq.name, 0.0)],
-                log=d.parent / f"{seq.name}.log", env={"ROS_MASTER_URI": f"http://localhost:{port}"})  # fmt: skip
+                log=d.parent / f"{d.name}.log", env={"ROS_MASTER_URI": f"http://localhost:{port}"})  # fmt: skip
         finally:
             ports.put(port)
         run([tool("msckf_eval"), "--gt", seq.gt, "--gt-format", "euroc", "--est", d / "est.txt", "--name", seq.name,
-             "--out", d / "eval"], log=d.parent / f"{seq.name}_eval.log")  # fmt: skip
+             "--out", d / "eval"], log=d.parent / f"{d.name}_eval.log")  # fmt: skip
     except RuntimeError as e:
         return str(e)
     return ""

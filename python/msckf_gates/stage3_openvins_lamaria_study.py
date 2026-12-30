@@ -10,7 +10,6 @@ undistorted), and with both. Repeated, since OpenVINS varies from run to run.
 
 import argparse
 import math
-import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -20,6 +19,7 @@ from queue import Queue
 from msckf_gates import sequences
 from msckf_gates.common import REPO, GateReport, fnum, gate_out, large_data_dir, run
 from msckf_gates.comparison import Reference, clear_run, evaluate
+from msckf_gates.openvins_config import scale_imu_noise, set_options
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_baselines import ensure_bag, write_lamaria_config
 
@@ -49,20 +49,8 @@ def write_variant(seq: Sequence, variant: Variant, out: Path) -> Path:
     """The benchmark's config for the sequence, changed as the variant says."""
     d = out / "config" / f"{seq.name}_{variant.label}"
     shutil.copytree(write_lamaria_config("openvins", seq, out / "base"), d, dirs_exist_ok=True)
-    estimator = (d / "estimator_config.yaml").read_text()
-    for key, value in variant.estimator:
-        estimator, found = re.subn(rf"^{key}: \S+", f"{key}: {value}", estimator, flags=re.M)
-        if found != 1:
-            raise RuntimeError(f"{key} is not in OpenVINS's config")
-    (d / "estimator_config.yaml").write_text(estimator)
-    imu = d / "kalibr_imu_chain.yaml"
-    scaled = re.sub(
-        r"^(\s*\w+_(?:noise_density|random_walk): )(\S+)",
-        lambda m: f"{m[1]}{float(m[2]) * variant.noise_scale}",
-        imu.read_text(),
-        flags=re.M,
-    )
-    imu.write_text(scaled)
+    set_options(d, dict(variant.estimator))
+    scale_imu_noise(d, variant.noise_scale)
     return d
 
 

@@ -185,8 +185,24 @@ support is in.
      yaw more (0.37 against 0.31 deg)
    - **One ATE per sequence is noisier than the 3 runs show.** The 30 px version changes 4 % of the images of V2_02, and
      its ATE rises by 30 %. Varying the IMU noise does not vary the tracks
-4. [ ] Goal check, fair comparison: medians of repeated OpenVIO and OpenVINS runs, reject runs that cover too little of a sequence
-   - [ ] Vary our tracks between runs too, and compare yaw and scale drift over short stretches next to the ATE
+4. [ ] Goal check: equal to or better than OpenVINS? `scripts/run_goal_check.sh`. **The rule, fixed before the runs**
+   (`python/msckf_gates/goal_rule.py`):
+
+   - Three runs per recording and system. A run is lost when it fails or diverges, when its position error is over a tenth
+     of the path, when it covers less than half of the recording's time, or when it stops more than 5 % of that time before
+     the end. A lost run counts as an infinite error
+   - Recordings count or not by their ground truth alone: poses at most 0.1 s apart (median) and at 100 images or more.
+     This leaves out LaMAria R_11 to R_13
+   - We pass on a dataset when we lose no recording (two of three runs) and the geometric mean of our median ATE over
+     OpenVINS's is at most 1.0x. Recordings that OpenVINS loses are named and not in the ratio
+   - The goal is reached when we pass on EuRoC, TUM-VI, UZH-FPV and LaMAria (corrected IMU, R_01 to R_10)
+   - Reported, not in the rule: 90 % interval of the ratio, yaw drift, scale error, scale drift
+
+   One setting of ours everywhere: 50 landmarks, FEJ after 0.5 m, the candidate tracker, image center fixed, IMU biases
+   from zero with a sigma of 0.1. IMU and pixel noise are per dataset, as OpenVINS's configs are. Both systems repeat a
+   run exactly, so both are varied: IMU noise x0.9 and x1.1, and our detection grid (2 px) or OpenVINS's number of points
+   (5 %). What still favors one side: our setting was chosen on the same recordings, partly on EuRoC. OpenVINS skips the
+   first 15 to 40 s of the Machine Hall, as its launch file advises, and has no config of its own for LaMAria
 5. [ ] Choose landmarks by quality. Today the oldest tracks win. Spread them over the image, prefer a well-determined
    depth, keep some far ones for the heading. A landmark's first estimate is frozen for FEJ when it is added, at 1 degree
    of parallax or more, so a poor depth stays.
