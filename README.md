@@ -78,7 +78,6 @@ flights.
 
 **Next:**
 
-- [ ] Tracker for fast turns: match to the detection image there
 - [ ] Confirm the goal: repeated OpenVINS runs, one default setting
 - [ ] Stage 4
 

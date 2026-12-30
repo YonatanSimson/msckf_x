@@ -164,11 +164,29 @@ support is in.
        gives +5.3 px with the candidate and +2.3 with the current one. Likely a tracker error that depends on the motion,
        which may also make the claimed yaw drift too small. Not shown yet
      - The initialization keeps the published center
-3. [ ] Fast turns: match to the detection image (4 levels, skipping failed ones) when the features move fast, to the
-   previous image otherwise. V2_03, 64 to 76 s: 66 % of the features survive an image (median) against 3 % with the
-   current tracker, 9 % with 5 levels, 44 % with OpenVIO's. Everywhere it gives 0.39x on the hard Vicon rooms but 1.24x in
-   the Machine Hall. Success: near 0.39x and 1.0x. Check the threshold on TUM-VI and UZH-FPV
+3. [x] Fast turns: match to the detection image when the features move fast. **Tried and dropped,** the code is not kept.
+   EuRoC, over the candidate tracker, medians of 3 runs:
+
+   | Version | Hard Vicon (3) | Machine Hall (5) | All (11) |
+   |---|---:|---:|---:|
+   | Only for features about to be lost | 0.98x | 1.15x | 1.05x |
+   | All features, after an image that moved over 10 px | 0.97x | 1.06x | 1.05x |
+   | Over 20 px | 1.07x | 1.11x | 1.09x |
+   | Over 30 px | 1.15x | 1.04x | 1.06x |
+   | Over 10 px, without the epipolar check there | 0.83x | 1.13x | 1.03x |
+   | Over 20 px, without the epipolar check there | 0.99x | 1.08x | 1.04x |
+
+   - **More features survive, but most of the extra ones are wrong.** V2_03, 64 to 76 s: 63 % survive an image when all are
+     matched to the detection image, 14 % with the candidate. Against the ground truth, 67 % of their observations (tracks
+     of 5 or more) are over 2 px off and 32 % over 5 px, against 7 % and 0 % for the candidate, whose few long tracks are
+     mostly from the slower parts. The epipolar check drops about half of the survivors, rightly
+   - So survival alone does not judge a tracker. Measure the error against the ground truth with it
+   - Position drifts less in the hard Vicon rooms (0.068 against 0.105 m in 5 s, everything matched to the detection image),
+     yaw more (0.37 against 0.31 deg)
+   - **One ATE per sequence is noisier than the 3 runs show.** The 30 px version changes 4 % of the images of V2_02, and
+     its ATE rises by 30 %. Varying the IMU noise does not vary the tracks
 4. [ ] Goal check, fair comparison: medians of repeated OpenVIO and OpenVINS runs, reject runs that cover too little of a sequence
+   - [ ] Vary our tracks between runs too, and compare yaw and scale drift over short stretches next to the ATE
 5. [ ] Choose landmarks by quality. Today the oldest tracks win. Spread them over the image, prefer a well-determined
    depth, keep some far ones for the heading. A landmark's first estimate is frozen for FEJ when it is added, at 1 degree
    of parallax or more, so a poor depth stays.
