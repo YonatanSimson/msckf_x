@@ -67,6 +67,8 @@ class Repeat:
     points: float  # OpenVINS: factor on its number of points
 
 
+# What the comments of OpenVINS's own configs advise for single recordings.
+ADVISED = {"tumvi_room6": {"init_imu_thresh": "0.25"}}
 RunFolder = Callable[[Sequence, Repeat, Path], Path]
 REPEATS = (Repeat(1.0, 0, 1.0), Repeat(0.9, -2, 1.05), Repeat(1.1, 2, 0.95))
 
@@ -109,7 +111,8 @@ def openvins_config(seq: Sequence, repeat: Repeat, out: Path) -> Path:
     folder = out / "config" / openvins_dir(seq, repeat, out).name
     shutil.rmtree(folder, ignore_errors=True)
     shutil.copytree(source, folder)
-    set_options(folder, {"num_pts": str(round(int(option(folder, "num_pts")) * repeat.points))})
+    points = str(round(int(option(folder, "num_pts")) * repeat.points))
+    set_options(folder, {"num_pts": points} | ADVISED.get(seq.name, {}))
     scale_imu_noise(folder, repeat.noise)
     return folder
 

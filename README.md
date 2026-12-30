@@ -78,7 +78,9 @@ flights.
 
 **Next:**
 
-- [ ] Confirm the goal: repeated OpenVINS runs, one default setting
+- [x] Goal check against OpenVINS passed: ATE 0.81x on EuRoC, 0.58x on TUM-VI, 0.92x on UZH-FPV, 0.47x on LaMAria
+  ([`progress.md`](docs/progress.md))
+- [ ] Make the checked setting the default
 - [ ] Stage 4
 
 Every sequence: [`results.md`](docs/results.md). Caveats and the full to-do list: [`progress.md`](docs/progress.md).

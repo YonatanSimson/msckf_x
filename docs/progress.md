@@ -1,12 +1,26 @@
 # Progress
 
-Updated 2026-12-29. Details and reasons: [`mono-msckf-plan.md`](mono-msckf-plan.md).
+Updated 2026-12-30. Details and reasons: [`mono-msckf-plan.md`](mono-msckf-plan.md).
 
 **Goal (2026-12-30):** equal or better than OpenVINS, then on to stage 4 (pose graph, loop closure). Beating OpenVIO would
 be nice but is not needed.
 
-**Proposed check that the goal is met:** one default setting for all datasets, against the median of repeated OpenVINS
-runs. ATE at most 1.0x on EuRoC, TUM-VI, UZH-FPV and LaMAria, no run of ours lost. ARE and NEES reported next to it.
+**Goal check passed (2026-12-30),** by a rule fixed before the runs (item 4 below). 51 recordings, 3 varied runs of both
+systems. ATE over OpenVINS, geometric mean of medians:
+
+| Dataset | ATE ratio | 90 % interval | Better on | Lost by OpenVINS | Yaw drift, deg per 100 m, ours / OpenVINS | Scale drift, %, ours / OpenVINS |
+|---|---:|---:|---:|---:|---:|---:|
+| EuRoC | 0.81x | 0.64 to 1.01 | 7 of 11 | 0 | 2.67 / 3.31 | 1.23 / 1.63 |
+| TUM-VI | **0.58x** | 0.46 to 0.73 | 10 of 11 | 3 | 2.16 / 4.50 | 0.42 / 0.34 |
+| UZH-FPV | 0.92x | 0.75 to 1.12 | 8 of 16 | 0 | 1.81 / 1.52 | 0.78 / 1.02 |
+| LaMAria | **0.47x** | 0.32 to 0.69 | 8 of 10 | 0 | 1.15 / 1.86 | 0.78 / 1.42 |
+
+- We lost no recording. TUM-VI and LaMAria are clearly better. EuRoC and UZH-FPV are equal or better: their intervals
+  include 1
+- **OpenVINS is better on** all six indoor 45 degree flights of UZH-FPV (1.25x to 1.79x) and on V2_03 (1.75x)
+- **One correction after the first run:** OpenVINS's config advises another start threshold for TUM-VI room6, which we had
+  not set, so it never started there. With it, room6 counts: TUM-VI went from 0.617x (10 recordings) to 0.582x (11)
+- Every recording: [`results.md`](results.md#goal-check). The candidate setting is still not the default
 
 ## Results
 
@@ -185,7 +199,7 @@ support is in.
      yaw more (0.37 against 0.31 deg)
    - **One ATE per sequence is noisier than the 3 runs show.** The 30 px version changes 4 % of the images of V2_02, and
      its ATE rises by 30 %. Varying the IMU noise does not vary the tracks
-4. [ ] Goal check: equal to or better than OpenVINS? `scripts/run_goal_check.sh`. **The rule, fixed before the runs**
+4. [x] Goal check: equal to or better than OpenVINS? **Passed,** results at the top. `scripts/run_goal_check.sh`. **The rule, fixed before the runs**
    (`python/msckf_gates/goal_rule.py`):
 
    - Three runs per recording and system. A run is lost when it fails or diverges, when its position error is over a tenth
@@ -214,7 +228,7 @@ support is in.
 8. [ ] Epipolar check that a plane or a pure rotation cannot fool: count how often the 8-point fit is degenerate, then
    the gyro's rotation and 2 points. A homography is the fallback
 
-5 to 8 are only needed before stage 4 if the goal check fails.
+The goal check passed, so 5 to 8 are not needed before stage 4.
 
 **Ideas to check later:**
 

@@ -30,6 +30,7 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 | 2026-10-17 | 3 | MSCKF on real data (`msckf_run`, gate `stage3_real`: EuRoC MH_01–05, TUM-VI room1, LaMAria R_01–03); max_clones sweep (11 kept); shared `sequences.py` | c9d4771 |
 | 2026-10-18 | 3 | Review fixes: IMU feeding for slow IMUs, per-run failures in `stage3_real`, FEJ and no-FEJ both reported (no-FEJ 3–5× better on EuRoC); OpenVINS docs comparison | c40dd0e |
 | 2026-10-19 | 3 | FEJ audit (equations and code, read-only): FEJ correct; its cost is the initialization transient frozen into the first clones (Stage 3 "FEJ audit"). Plan moved to `docs/`, equations document corrected (Section 7.9 added). Decision: FEJ off for the first test sweep | — |
+| 2026-12-30 | 3 | Goal check against OpenVINS passed, rule fixed before the runs: ATE 0.81x EuRoC, 0.58x TUM-VI, 0.92x UZH-FPV, 0.47x LaMAria, no recording lost (`progress.md`). Still open: the setting is not the default, the simulation gate fails | 99b05cd |
 
 ### Handover (2026-12-26)
 
