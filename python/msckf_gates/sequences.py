@@ -36,6 +36,8 @@ UZH_FPV: list[str] = [
 # the control-point sequences' pGT has keyframes up to 1 s apart, too sparse
 # for velocity truth). All ten cost ~20 min of tracking per run.
 LAMARIA: list[str] = ["R_01_easy", "R_02_easy", "R_03_easy"]
+LAMARIA_LONG: list[str] = ["R_04_medium", "R_05_medium", "R_06_medium", "R_07_medium", "R_08_hard", "R_09_hard",
+                           "R_10_hard", "R_11_5cp", "R_12_10cp", "R_13_15cp"]  # fmt: skip
 UZH_FPV_IMU: Path = REPO / "config" / "uzh_fpv_imu.yaml"
 # Real-data noise inflation, tuned by python/tune_init_noise.py on EuRoC
 # V1_01-03 and TUM-VI room2 (no gate uses them): IMU noise densities x4 and
@@ -105,6 +107,13 @@ def converted(prefix: str, dirs: list[Path]) -> list[Sequence]:
     ]
 
 
+def lamaria_rectified(dirs: list[Path]) -> list[Sequence]:
+    """LaMAria with the factory IMU calibration applied (python/lamaria_rectify_imu.py), so with less inflated noise:
+    x2, 1 px is close to the most accurate on R_01 to R_13 and less overconfident than x1 (stage3_noise_study)."""
+    noise = ("--imu-noise-scale", "2", "--pixel-sigma", "1")
+    return [replace(s, noise=noise) for s in converted("lamaria_rectified", dirs)]
+
+
 def uzh_fpv(dirs: list[Path]) -> list[Sequence]:
     """Converted UZH-FPV flights with our IMU noise for them instead of the published one, not inflated."""
     noise = ("--imu-noise-scale", "1", "--pixel-sigma", "2")
@@ -112,13 +121,15 @@ def uzh_fpv(dirs: list[Path]) -> list[Sequence]:
 
 
 def tracks_csv(seq: Sequence) -> Path:
-    return gate_out("stage1b_dynamic_init") / f"tracks_{seq.name}" / "tracks.csv"
+    """LaMAria's copies with a rectified IMU share the images, so also the tracks, of the originals."""
+    name = seq.name.replace("lamaria_rectified_", "lamaria_")
+    return gate_out("stage1b_dynamic_init") / f"tracks_{name}" / "tracks.csv"
 
 
 def submit_tracking(ex: Executor, sequences: list[Sequence]) -> list[Future]:
     """Tracks every sequence whose tracks are not cached yet."""
     jobs = []
-    for seq in sequences:
+    for seq in {tracks_csv(s): s for s in sequences}.values():
         if not tracks_csv(seq).exists():
             out = tracks_csv(seq).parent
             cmd = [tool("tracker_eval"), "tracks", *seq.cam, *seq.front_end, "--out", out]

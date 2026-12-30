@@ -15,6 +15,7 @@ from msckf_gates.stage3_visloc import (
     require_complete,
     run_visloc,
     write_config,
+    write_lamaria_calibration,
 )
 
 
@@ -35,9 +36,29 @@ class VislocRecipes(unittest.TestCase):
         self.assertEqual(recipe.flags, ("--static-hold",))
         self.assertEqual(recipe.calibration, recipe.dataset / "calibration.json")
 
-    def test_lamaria_has_no_recipe(self) -> None:
+    def test_the_raw_fisheye_has_no_recipe(self) -> None:
         with self.assertRaises(ValueError):
-            recipe_of(sequences.converted("lamaria", [Path("/data/R_01_easy")])[0])
+            recipe_of(sequences.lamaria_fisheye([Path("/data/R_01_easy")])[0])
+
+    def test_lamaria_calibration_has_the_recordings_own_cameras(self) -> None:
+        pose = {"qvec": [0.1, 0.2, 0.3, 0.9], "tvec": [1.0, 2.0, 3.0]}
+        camera = {"params": [241.0, 242.0, 380.0, 285.0], "resolution": {"width": 758, "height": 572}, "T_b_s": pose}
+        ours = {"value0": {"T_imu_cam": [{}, {}], "resolution": [[], []], "accel_noise_std": [0.016],
+                           "intrinsics": [{"intrinsics": {"xi": 0.0, "alpha": 0.0}} for _ in range(2)]}}  # fmt: skip
+        with tempfile.TemporaryDirectory() as tmp:
+            root, seq = Path(tmp), sequences.converted("lamaria", [Path(tmp) / "R_02_easy"])[0]
+            (root / "R_01_easy_calib_variantA_default_noise.json").write_text(json.dumps(ours))
+            calibrations = root / "R_02_easy" / "pinhole_calibrations"
+            calibrations.mkdir(parents=True)
+            (calibrations / "R_02_easy.json").write_text(json.dumps({"cam0": camera, "cam1": camera}))
+            with (patch.object(stage3_visloc, "LAMARIA_CONFIGS", root),
+                  patch.object(stage3_visloc, "data_dir", return_value=root)):  # fmt: skip
+                write_lamaria_calibration(seq)
+                written = json.loads(recipe_of(seq).calibration.read_text())["value0"]
+
+        self.assertEqual(written["intrinsics"][0]["intrinsics"]["fy"], 242.0)
+        self.assertEqual(written["T_imu_cam"][0]["qw"], 0.9)
+        self.assertEqual(written["accel_noise_std"], [0.016])
 
     def test_config_keeps_the_file_and_adds_the_static_start(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

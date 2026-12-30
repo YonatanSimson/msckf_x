@@ -48,6 +48,7 @@ CONFIGS: list[tuple[str, str, tuple[list[str], str]]] = [
     ("uzh_outdoor_forward_", "uzhfpv_outdoor", UZH_TOPICS),
     ("uzh_outdoor_45_", "uzhfpv_outdoor_45", UZH_TOPICS),
     ("lamaria_R_", "lamaria", EUROC_TOPICS),
+    ("lamaria_rectified_R_", "lamaria", EUROC_TOPICS),
 ]
 
 
@@ -215,6 +216,9 @@ def main() -> int:
     ap.add_argument("--tumvi", type=Path, default=data_dir() / "tumvi")
     ap.add_argument("--uzh-fpv", type=Path, default=large_data_dir() / "uzh_fpv")
     ap.add_argument("--lamaria", type=Path, default=large_data_dir() / "lamaria" / "training")
+    ap.add_argument("--lamaria-rectified", type=Path, default=large_data_dir() / "lamaria" / "rectified")
+    ap.add_argument("--long-lamaria", action="store_true", help="also LaMAria R_01 to R_13, rectified")
+    ap.add_argument("--only", default="", help="run sequences whose name contains this")
     ap.add_argument("--systems", default=",".join(SYSTEMS))
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--reuse", action="store_true", help="keep sequences already scored in --out")
@@ -225,9 +229,13 @@ def main() -> int:
     report = GateReport("Stage 3 baselines: OpenVINS and sqrtVINS mono, run as binaries")
     lamaria = present([args.lamaria / s for s in sequences.LAMARIA], report, "LaMAria")
     uzh = present([args.uzh_fpv / f"{n}_snapdragon_with_gt" for n in sequences.UZH_FPV], report, "UZH-FPV")
+    names = [*sequences.LAMARIA, *sequences.LAMARIA_LONG] if args.long_lamaria else []
+    rectified = present([args.lamaria_rectified / n for n in names], report, "LaMAria rectified")
     seqs = supported([*sequences.euroc(args.euroc), *on_disk(sequences.tumvi(args.tumvi), report, "TUM-VI"),
                       *sequences.converted("uzh", uzh),
-                      *sequences.converted("lamaria", lamaria)], report)  # fmt: skip
+                      *sequences.converted("lamaria", lamaria),
+                      *sequences.lamaria_rectified(rectified)], report)  # fmt: skip
+    seqs = [s for s in seqs if args.only in s.name]
     jobs = [(system, seq) for system in args.systems.split(",") for seq in seqs]
     ports: "Queue[int]" = Queue()
     for port in range(11411, 11411 + args.workers):

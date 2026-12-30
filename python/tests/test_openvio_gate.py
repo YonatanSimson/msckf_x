@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 from msckf_gates import openvio_data, openvio_runs, sequences, stage3_openvio
 from msckf_gates.common import GateReport
 from msckf_gates.comparison import Scores
-from msckf_gates.openvio_data import link_uzh_images, options, uzh_settings
+from msckf_gates.openvio_data import link_images, options, uzh_settings
 from msckf_gates.openvio_runs import (
     Run,
     config_of,
@@ -23,6 +23,7 @@ from msckf_gates.openvio_runs import (
     require_same_origin,
     run_and_score,
 )
+from msckf_gates.stage3_baselines import config_of as baseline_config
 from msckf_gates.stage3_openvio import PUBLISHED
 
 CAMERA = {
@@ -95,10 +96,26 @@ class UzhFpv(unittest.TestCase):
             (source / "data.csv").write_text("#timestamp [ns],filename\n1000000000,image_0_0.png\n")
             cam = Path(tmp) / "prepared"
 
-            link_uzh_images(sequences.uzh_fpv([Path(tmp) / FLIGHT])[0], cam)
+            link_images(sequences.uzh_fpv([Path(tmp) / FLIGHT])[0], cam, -16_000_000)
 
             self.assertTrue((cam / "data" / "984000000.png").exists())
             self.assertIn("984000000,984000000.png", (cam / "data.csv").read_text())
+
+
+class LamariaImages(unittest.TestCase):
+    def test_names_sort_by_time_when_the_times_gain_a_digit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "R_07_medium" / "mav0" / "cam0"
+            (source / "data").mkdir(parents=True)
+            (source / "data.csv").write_text("#timestamp [ns],filename\n999,999.png\n1049,1049.png\n")
+            cam = Path(tmp) / "prepared"
+
+            link_images(sequences.lamaria_rectified([Path(tmp) / "R_07_medium"])[0], cam, 0)
+
+            self.assertEqual(sorted(p.name for p in (cam / "data").iterdir()), ["0999.png", "1049.png"])
+
+    def test_rectified_recordings_have_a_baseline_config(self) -> None:
+        self.assertEqual(baseline_config(sequences.lamaria_rectified([Path("/d/R_01_easy")])[0])[0], "lamaria")
 
 
 class CompleteRuns(unittest.TestCase):

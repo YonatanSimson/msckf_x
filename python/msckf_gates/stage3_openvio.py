@@ -11,8 +11,8 @@ SLAM landmarks and a landmark tracker, run unmodified on our sequences.
   (msckf_gates.openvio_runs) and checks our medians; a single run can differ
   from the median a lot and is not checked against it.
 
-EuRoC and TUM-VI run with OpenVIO's own configs. UZH-FPV has no published
-result and no config; msckf_gates.openvio_data derives one, untuned. EuRoC is
+EuRoC and TUM-VI run with OpenVIO's own configs. UZH-FPV and LaMAria have no
+published result and no config; msckf_gates.openvio_data derives them, untuned. EuRoC is
 not a level field: msckf_x has ground-truth biases as its prior, visloc fixed
 calibration biases, OpenVIO and OpenVINS none.
 
@@ -127,6 +127,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--euroc", type=Path, default=large_data_dir() / "euroc")
     ap.add_argument("--tumvi", type=Path, default=data_dir() / "tumvi")
     ap.add_argument("--uzh-fpv", type=Path, default=large_data_dir() / "uzh_fpv")
+    ap.add_argument("--lamaria", type=Path, default=large_data_dir() / "lamaria" / "training")
+    ap.add_argument("--lamaria-rectified", type=Path, default=large_data_dir() / "lamaria" / "rectified")
+    ap.add_argument("--long-lamaria", action="store_true", help="also LaMAria R_04 to R_13, rectified")
     ap.add_argument("--only", default="", help="run sequences whose name contains this")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override an OpenVIO option")
     ap.add_argument("--paper-runs", action="store_true", help="also make the paper's varied runs and gate the medians")
@@ -146,8 +149,12 @@ def parse_args() -> argparse.Namespace:
 
 def selected_sequences(report: GateReport, args: argparse.Namespace) -> list[Sequence]:
     uzh = present([args.uzh_fpv / f"{n}{UZH_SUFFIX}" for n in sequences.UZH_FPV], report, "UZH-FPV")
+    lamaria = present([args.lamaria / n for n in sequences.LAMARIA], report, "LaMAria")
+    names = [*sequences.LAMARIA, *(sequences.LAMARIA_LONG if args.long_lamaria else [])]
+    rectified = present([args.lamaria_rectified / n for n in names], report, "LaMAria rectified")
     seqs = [*sequences.euroc(args.euroc), *on_disk(sequences.tumvi(args.tumvi), report, "TUM-VI"),
-            *sequences.uzh_fpv(uzh)]  # fmt: skip
+            *sequences.uzh_fpv(uzh), *sequences.converted("lamaria", lamaria),
+            *sequences.lamaria_rectified(rectified)]  # fmt: skip
     return [s for s in seqs if args.only in s.name]
 
 
@@ -166,7 +173,7 @@ def check_runs(report: GateReport, results: dict[str, Scores | str], args: argpa
     for name, error in results.items():
         if isinstance(error, str):
             report.note(f"OpenVIO {name}: FAILED ({error})")
-    bad = [n for n in results if not n.startswith("uzh_") and (n not in scores or scores[n].lost)]
+    bad = [n for n in results if n.startswith(("euroc_", "tumvi_")) and (n not in scores or scores[n].lost)]
     report.check("EuRoC and TUM-VI runs failed or lost", len(bad), "<=", 0)
     check_scored(report, scores, [n for n in PUBLISHED if args.only in n])
     record_scores(report, "OpenVIO", scores)
