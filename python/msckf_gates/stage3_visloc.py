@@ -13,7 +13,9 @@ Each dataset runs with visloc's documented recipe (docs/mono_inertial_vio.md,
 docs/uzh_fpv_drone_racing.md): camera 0, VIO only, no mapper or loop closure.
 UZH-FPV goes through visloc's own converter (Double Sphere images, its IMU
 noise), cached in <MSCKF_DATA>/uzh_fpv_visloc. It also moves the ground truth
-onto the IMU clock; only the SE(3) score uses that one.
+onto the IMU clock; only the SE(3) score uses that one. LaMAria uses the pinhole
+images with visloc's larger window and its EuRoC IMU noise (with a rectified IMU,
+a tighter gyroscope bias), as its LaMAria docs advise; they publish no single-camera ATE for these sequences.
 
 The ratios are indicative on EuRoC: each system is scored over the span it ran,
 and stage3_baselines starts OpenVINS 15-40 s late on the Machine Hall. visloc
@@ -97,6 +99,10 @@ def visloc_dir() -> Path:
     return Path(os.environ.get("MSCKF_VISLOC", Path.home() / "work" / "visloc-rs"))
 
 
+RECTIFIED_GYRO_BIAS_STD = 1e-7  # rad/s^2/sqrt(Hz); visloc's default with a rectified IMU, tuned on LaMAria
+LAMARIA_CONFIGS = visloc_dir() / "configs" / "basalt" / "variants" / "lamaria"
+
+
 def visloc_demo() -> Path:
     demo = visloc_dir() / "target" / "release-rt" / "examples" / "basalt_euroc_vio_demo"
     if not demo.exists():
@@ -119,6 +125,9 @@ def recipe_of(seq: Sequence) -> Recipe:
         config = configs / "variants" / "uzhfpv" / "fpv_static_start_config.json"
         gt = converted / "gt_base.tum"
         return Recipe(converted, converted / "calibration.json", config, {}, ("--static-hold",), gt, "tum")
+    if seq.name.startswith("lamaria_") and not seq.name.startswith("lamaria_fisheye_"):
+        calibration = data_dir() / "lamaria_visloc" / f"{seq.name}.json"
+        return Recipe(data, calibration, LAMARIA_CONFIGS / "euroc_config_big_window.json", {}, (), seq.gt, "euroc")
     raise ValueError(f"{seq.name}: visloc documents no mono recipe")
 
 
@@ -133,6 +142,24 @@ def convert_uzh(seq: Sequence, out: Path) -> None:
         log=out / f"{seq.name}_convert.log")  # fmt: skip
 
 
+def write_lamaria_calibration(seq: Sequence) -> None:
+    """visloc's calibration of R_01_easy with the sequence's cameras; a pinhole is a Double Sphere of xi = alpha = 0."""
+    calibration = json.loads((LAMARIA_CONFIGS / "R_01_easy_calib_variantA_default_noise.json").read_text())
+    data = euroc_dir(seq)
+    cameras = json.loads((data / "pinhole_calibrations" / f"{data.name}.json").read_text())
+    for i, name in enumerate(("cam0", "cam1")):
+        camera, pose = cameras[name], cameras[name]["T_b_s"]
+        value = calibration["value0"]
+        value["intrinsics"][i]["intrinsics"].update(zip(("fx", "fy", "cx", "cy"), camera["params"]))
+        value["resolution"][i] = [camera["resolution"]["width"], camera["resolution"]["height"]]
+        value["T_imu_cam"][i] = dict(zip(("px", "py", "pz", "qx", "qy", "qz", "qw"), [*pose["tvec"], *pose["qvec"]]))
+    if seq.name.startswith("lamaria_rectified_"):
+        calibration["value0"]["gyro_bias_std"] = [RECTIFIED_GYRO_BIAS_STD] * 3
+    path = recipe_of(seq).calibration
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(calibration, indent=2) + "\n")
+
+
 def write_config(recipe: Recipe, path: Path) -> None:
     config = json.loads(recipe.config.read_text())
     config["value0"].update(recipe.overrides)
@@ -145,6 +172,8 @@ def run_visloc(seq: Sequence, out: Path, threads: int) -> None:
     clear_run(d, ["trajectory.tum", "summary.txt"])
     if seq.name.startswith("uzh_"):
         convert_uzh(seq, out)
+    if seq.name.startswith("lamaria_"):
+        write_lamaria_calibration(seq)
     write_config(recipe, d / "config.json")
     run([visloc_demo(), "--euroc-dir", recipe.dataset, "--calibration", recipe.calibration, "--config",
          d / "config.json", "--mono", *recipe.flags, "--threads", threads, "--no-trace", "--no-marg-data",
@@ -196,6 +225,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--euroc", type=Path, default=large_data_dir() / "euroc")
     ap.add_argument("--tumvi", type=Path, default=data_dir() / "tumvi")
     ap.add_argument("--uzh-fpv", type=Path, default=large_data_dir() / "uzh_fpv")
+    ap.add_argument("--lamaria", type=Path, default=large_data_dir() / "lamaria" / "training")
+    ap.add_argument("--lamaria-rectified", type=Path, default=large_data_dir() / "lamaria" / "rectified")
+    ap.add_argument("--long-lamaria", action="store_true", help="also LaMAria R_04 to R_13, rectified")
     ap.add_argument("--only", default="", help="run sequences whose name contains this")
     ap.add_argument("--workers", type=int, default=8, help="sequences at a time")
     ap.add_argument(
@@ -210,8 +242,12 @@ def parse_args() -> argparse.Namespace:
 
 def selected_sequences(report: GateReport, args: argparse.Namespace) -> list[Sequence]:
     uzh = present([args.uzh_fpv / f"{n}{UZH_SUFFIX}" for n in sequences.UZH_FPV], report, "UZH-FPV")
+    lamaria = present([args.lamaria / n for n in sequences.LAMARIA], report, "LaMAria")
+    names = [*sequences.LAMARIA, *(sequences.LAMARIA_LONG if args.long_lamaria else [])]
+    rectified = present([args.lamaria_rectified / n for n in names], report, "LaMAria rectified")
     seqs = [*sequences.euroc(args.euroc), *on_disk(sequences.tumvi(args.tumvi), report, "TUM-VI"),
-            *sequences.uzh_fpv(uzh)]  # fmt: skip
+            *sequences.uzh_fpv(uzh), *sequences.converted("lamaria", lamaria),
+            *sequences.lamaria_rectified(rectified)]  # fmt: skip
     return [s for s in seqs if args.only in s.name]
 
 

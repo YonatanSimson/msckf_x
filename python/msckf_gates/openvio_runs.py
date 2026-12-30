@@ -20,7 +20,7 @@ from pathlib import Path
 
 from msckf_gates.common import run
 from msckf_gates.comparison import Reference, Scores, clear_run, git_version, score, stamped_poses
-from msckf_gates.openvio_data import link_dataset, options, prepared_dir, provenance, uzh_settings
+from msckf_gates.openvio_data import lamaria_settings, link_dataset, options, prepared_dir, provenance, uzh_settings
 from msckf_gates.sequences import Sequence
 
 MIN_COVERAGE = 0.5  # share of the images with a pose; the paper counts less as a failed run
@@ -61,6 +61,8 @@ def config_of(seq: Sequence) -> tuple[Path, dict[str, object]]:
         return configs / "tum_vi.yaml", {}
     if seq.name.startswith("uzh_"):
         return configs / "tum_vi.yaml", uzh_settings(seq)
+    if seq.name.startswith("lamaria_") and not seq.name.startswith("lamaria_fisheye_"):
+        return configs / "tum_vi.yaml", lamaria_settings(seq)
     raise ValueError(f"{seq.name}: no OpenVIO config")
 
 

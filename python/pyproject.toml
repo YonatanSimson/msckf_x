@@ -54,7 +54,7 @@ hilti2026-colmap = "hilti2026_colmap:main"
 gate-hilti2026-data = "msckf_gates.hilti2026_data:main"
 
 [tool.setuptools]
-py-modules = ["viz", "play_euroc", "tracker_sweep", "tracker_compare", "benchmark_compare", "play_tracks", "play_sim", "basalt_flow_check", "tune_init_noise", "kitti_raw_to_euroc", "euroc_layout", "lamaria_to_euroc", "lamaria_fisheye_to_euroc", "uzh_fpv_to_euroc", "aria_fisheye_fixture", "euroc_to_rosbag", "drift_timeline", "hilti2026_to_euroc", "hilti2026_colmap", "start_clips", "start_metrics"]
+py-modules = ["viz", "play_euroc", "tracker_sweep", "tracker_compare", "benchmark_compare", "play_tracks", "play_sim", "basalt_flow_check", "tune_init_noise", "kitti_raw_to_euroc", "euroc_layout", "lamaria_to_euroc", "lamaria_fisheye_to_euroc", "lamaria_rectify_imu", "uzh_fpv_to_euroc", "aria_fisheye_fixture", "euroc_to_rosbag", "drift_timeline", "hilti2026_to_euroc", "hilti2026_colmap", "start_clips", "start_metrics"]
 packages = ["msckf_gates"]
 
 [tool.black]

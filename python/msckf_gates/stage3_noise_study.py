@@ -75,7 +75,9 @@ Results = dict[tuple[str, Setting], Result]  # by sequence name
 
 
 def dataset_sequences(name: str) -> list[Sequence]:
-    lamaria = [large_data_dir() / "lamaria" / "training" / s for s in sequences.LAMARIA]
+    training, rectified = (large_data_dir() / "lamaria" / folder for folder in ("training", "rectified"))
+    lamaria = [training / s for s in sequences.LAMARIA]
+    all_lamaria = [*sequences.LAMARIA, *sequences.LAMARIA_LONG]
     uzh = [large_data_dir() / "uzh_fpv" / f"{n}_snapdragon_with_gt" for n in sequences.UZH_FPV]
     seqs = {
         "euroc": sequences.euroc(large_data_dir() / "euroc"),
@@ -83,6 +85,8 @@ def dataset_sequences(name: str) -> list[Sequence]:
         "tumvi_rooms": sequences.tumvi(data_dir() / "tumvi", [f"room{i}" for i in range(1, 7)]),
         "uzh": sequences.uzh_fpv(uzh),
         "lamaria": sequences.converted("lamaria", lamaria),
+        "lamaria_all": sequences.converted("lamaria", [training / s for s in all_lamaria]),
+        "lamaria_rectified": sequences.lamaria_rectified([rectified / s for s in all_lamaria]),
         "lamaria_fisheye": sequences.lamaria_fisheye(lamaria),
     }[name]
     return [s for s in seqs if s.gt.exists()]

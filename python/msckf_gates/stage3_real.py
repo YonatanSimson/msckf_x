@@ -57,14 +57,17 @@ def on_disk(seqs: list[Sequence], report: GateReport, what: str) -> list[Sequenc
 def real_sequences(args: argparse.Namespace, report: GateReport) -> list[Sequence]:
     lamaria = [args.lamaria / s for s in sequences.LAMARIA]
     uzh = present([args.uzh_fpv / f"{n}_snapdragon_with_gt" for n in sequences.UZH_FPV], report, "UZH-FPV")
+    rectified = [args.lamaria_rectified / s for s in [*sequences.LAMARIA, *sequences.LAMARIA_LONG]]
     fisheye = present([d / "fisheye" for d in lamaria], report, "LaMAria fisheye")
-    return [
+    seqs = [
         *sequences.euroc(args.euroc),
         *on_disk(sequences.tumvi(args.tumvi), report, "TUM-VI"),
         *sequences.uzh_fpv(uzh),
         *sequences.converted("lamaria", present(lamaria, report, "LaMAria")),
         *sequences.lamaria_fisheye([d.parent for d in fisheye]),
+        *sequences.lamaria_rectified(present(rectified, report, "LaMAria rectified")),
     ]
+    return [s for s in seqs if args.only in s.name]
 
 
 def label(v: Variant) -> str:
@@ -167,6 +170,8 @@ def main() -> int:
     ap.add_argument("--tumvi", type=Path, default=data_dir() / "tumvi")
     ap.add_argument("--uzh-fpv", type=Path, default=large_data_dir() / "uzh_fpv")
     ap.add_argument("--lamaria", type=Path, default=large_data_dir() / "lamaria" / "training")
+    ap.add_argument("--lamaria-rectified", type=Path, default=large_data_dir() / "lamaria" / "rectified")
+    ap.add_argument("--only", default="", help="run sequences whose name contains this")
     ap.add_argument("--clones", type=int, help="overrides the filter's window size max_clones (diagnosis)")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", default="stage3_real", help="gate_out subdirectory")
