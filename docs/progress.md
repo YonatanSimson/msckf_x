@@ -120,8 +120,16 @@ than half of its lost features again.
   | Fast rotation | 8.0 to **6.5 cm** | **4.2, fails** (6.5 before) | **3.7, fails** (4.4 before) |
   | Survey cart, reported only | 557 to 39 m (no FEJ: 24 m) | 1186 | 9.2 |
 
-- [ ] **The simulated survey cart, before stage 4.** No setting works. Real carts are the target, so check the simulation
-  against the recorded cart too. With the default setting the camera position gets worse there, 18 to 24 mm
+- [ ] **The simulated survey cart, before stage 4.** There is no recorded cart data yet, so this is simulation only
+  - The 39 m are an RMSE that one run of 273 m sets. Median 0.5 m over about 46 m, 47 of 50 runs under 5 m. Without FEJ:
+    median 0.6 to 0.7 m, 48 of 50. The same run fails in every setting
+  - The filter is too sure in nearly all runs, not only in the bad ones
+  - The failing run goes wrong when the cart sets off. Its first update uses 2 features and the velocity NEES jumps from 6
+    to 183. Its depths, so its scale, are then 0.55 to 0.7 of the truth
+  - First 8 s, 20 runs, median error and position NEES per degree of freedom: 0.53 m and 12.9. With initial errors of 0.3x:
+    **0.16 m and 2.4**. With Jacobians at the true points: 0.32 m and 19.5. With only 3 degrees of parallax or more: 0.61 m
+    and 13.7. So most of it comes from the uncertain start
+  - To do: start the simulated cart from our static initialization, as a real one would. Then decide about the filter
 - [ ] TUM-VI corridor2 and UZH-FPV indoor_45_9: 3.8x and 2.9x worse than with the old gated setting (one run each). Without
   FEJ and landmarks but with the new tracker and biases, corridor2 is 2.9x worse too, so there it is mostly not the
   landmarks. On indoor_45_9 it mostly is (2.4x in the same benchmark)
