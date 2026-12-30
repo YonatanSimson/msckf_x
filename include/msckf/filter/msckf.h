@@ -6,6 +6,8 @@
 #include "msckf/filter/landmark_update.h"
 #include "msckf/filter/zero_velocity.h"
 
+#include <Eigen/Geometry>
+
 #include <limits>
 #include <map>
 #include <optional>
@@ -23,6 +25,13 @@ struct MsckfOptions {
   /// FEJ and new landmarks wait until the velocity was known this well (m/s, IMU frame) for a whole window. A filter
   /// that ran on the IMU alone corrects a large error at once; first estimates from before that would stay wrong.
   double settled_velocity_sigma = std::numeric_limits<double>::infinity();
+  /// They also wait until the positions since the start or the last stop once spanned this much (m, the diagonal of
+  /// their bounding box). At rest the velocity is known well, but the depths, the scale and the accelerometer bias are
+  /// not. Moving to and fro counts, turning in place does not.
+  double settled_travel_m = 0.0;
+  /// Longest wait for that motion, s, over the images without the zero-velocity update. Rest that it handles does not
+  /// count: it teaches the filter nothing about depth. Slow creep and rest it misses do count.
+  double settled_max_wait = 10.0;
 };
 
 // One feature observation in an image: track id and raw pixel.
@@ -38,7 +47,7 @@ struct FrameResult {
   Sophus::SE3d T_GI;           ///< IMU pose at the image time, after the update
   Eigen::Matrix<double, 6, 6> cov_pose = Eigen::Matrix<double, 6, 6>::Zero();  ///< its [dtheta, dp] covariance
   double velocity_sigma = 0.0;  ///< before the update (FilterState::bodyVelocitySigma)
-  bool settled = true;          ///< velocity known well enough for FEJ and new landmarks
+  bool settled = true;          ///< velocity known and moved enough for FEJ and new landmarks
   double time_ms = 0.0;
 };
 
@@ -76,7 +85,8 @@ class Msckf {
   };
 
   bool windowIsFull() const;
-  void updateSettled(double velocity_sigma);
+  void updateSettled(double t_cam, double velocity_sigma);
+  void updateTravel(double t_cam);
   void addMovingImage(double t_cam, const std::vector<FeatureTrack>& seen, FrameResult* result);
   bool holdStill(double t);
   std::vector<FeatureTrack> takeLandmarkObservations(const std::vector<FeatureTrack>& seen, LandmarkStats* stats);
@@ -94,6 +104,10 @@ class Msckf {
   StationarityDetector stationarity_;
   int settled_images_ = 0;  // in a row, up to now
   bool settled_;
+  Eigen::AlignedBox3d travelled_;  // IMU positions since the start or the last stop
+  bool has_travelled_;             // they spanned settled_travel_m once, or the wait was over
+  double moving_time_ = 0.0;       // s, from image to image without the zero-velocity update
+  double last_image_time_;         // camera clock
 };
 
 }  // namespace msckf::filter

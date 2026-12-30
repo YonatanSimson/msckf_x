@@ -59,7 +59,7 @@ def covered(truth: Poses, t: np.ndarray) -> np.ndarray:
     """Which times lie between two ground-truth poses at most MAX_GT_GAP_S apart."""
     inside = (t >= truth.t[0]) & (t <= truth.t[-1])
     after = np.clip(np.searchsorted(truth.t, t, side="right"), 1, len(truth.t) - 1)
-    return inside & (truth.t[after] - truth.t[after - 1] <= MAX_GT_GAP_S)
+    return inside & (truth.t[after] - truth.t[after - 1] <= MAX_GT_GAP_S + 1e-6)
 
 
 def aligned_error(est: np.ndarray, truth: np.ndarray) -> float:

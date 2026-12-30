@@ -104,6 +104,8 @@ target_link_libraries(static_init_eval PRIVATE msckf_calib)
 add_executable(dynamic_init_eval tools/dynamic_init_eval.cpp)
 target_link_libraries(dynamic_init_eval PRIVATE msckf_calib)
 
+add_executable(msckf_nees tools/msckf_nees.cpp)
+target_link_libraries(msckf_nees PRIVATE msckf)
 add_executable(msckf_run tools/msckf_run.cpp)
 target_link_libraries(msckf_run PRIVATE msckf_calib)
 

@@ -31,7 +31,7 @@ from msckf_gates import sequences
 from msckf_gates.common import GateReport, fnum, gate_out, read_csv
 from msckf_gates.comparison import ate_of, cell
 from msckf_gates.sequences import Sequence
-from msckf_gates.stage3_noise_study import Setting, dataset_sequences, geometric_mean, run_setting
+from msckf_gates.stage3_noise_study import Result, Setting, dataset_sequences, geometric_mean, run_setting
 
 VARIATIONS: tuple[float, ...] = (1.0, 0.9, 1.1)  # of the filter's IMU noise
 FILTER_SCALE, INIT_SCALE = "--filter-imu-noise-scale", "--imu-noise-scale"
@@ -71,6 +71,11 @@ def mean_time_ms(run_dir: Path) -> float:
     return float(np.mean([fnum(f["time_ms"]) for f in read_csv(run_dir / "frames.csv")]))
 
 
+def repeats_of(runs: list[Result], dirs: list[Path]) -> Repeats:
+    time_ms = float(np.median([mean_time_ms(d) for d in dirs]))
+    return Repeats(tuple(r.ate_m for r in runs), sum(r.diverged for r in runs), time_ms)
+
+
 def run_table(seqs: list[Sequence], settings: list[Setting], workers: int, out: Path) -> tuple[Table, int]:
     """The repeats of every sequence whose runs all finished, and the number of failed runs."""
     jobs = list(itertools.product(settings, seqs, VARIATIONS))
@@ -83,9 +88,8 @@ def run_table(seqs: list[Sequence], settings: list[Setting], workers: int, out: 
     for setting, seq in itertools.product(settings, seqs):
         runs = [r for v in VARIATIONS if (r := by_job[setting.label, seq.name, v]) is not None]
         if len(runs) == len(VARIATIONS):
-            times = [mean_time_ms(out / f"{seq.name}_{varied(seq, setting, v).label}") for v in VARIATIONS]
-            ates = tuple(r.ate_m for r in runs)
-            table[setting.label][seq.name] = Repeats(ates, sum(r.diverged for r in runs), float(np.median(times)))
+            dirs = [out / f"{seq.name}_{varied(seq, setting, v).label}" for v in VARIATIONS]
+            table[setting.label][seq.name] = repeats_of(runs, dirs)
     return table, sum(r is None for r in results)
 
 

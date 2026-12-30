@@ -1,0 +1,148 @@
+# Progress
+
+Updated 2026-12-29. Details and reasons: [`mono-msckf-plan.md`](mono-msckf-plan.md).
+
+**Goal (2026-12-30):** equal or better than OpenVINS, then on to stage 4 (pose graph, loop closure). Beating OpenVIO would
+be nice but is not needed.
+
+**Proposed check that the goal is met:** one default setting for all datasets, against the median of repeated OpenVINS
+runs. ATE at most 1.0x on EuRoC, TUM-VI, UZH-FPV and LaMAria, no run of ours lost. ARE and NEES reported next to it.
+
+## Results
+
+ATE of msckf_x with 50 landmarks over that of each other system (below 1.0 ours is better). Geometric mean over the
+sequences both finished, count in brackets. Ours is the median of 3 varied runs, the others one run. Ours lost none.
+
+| Dataset | OpenVINS | sqrtVINS | OpenVIO | visloc | Ours, default |
+|---|---:|---:|---:|---:|---:|
+| EuRoC | 0.95x (11) | 0.98x (10) | **1.11x** (11) | **1.04x** (11) | 0.77x (11) |
+| TUM-VI | 0.71x (10) | 0.51x (14) | **1.11x** (14) | 0.62x (14) | 0.70x (14) |
+| UZH-FPV | 0.85x (16) | 0.70x (6) | 0.68x (16) | 0.85x (16) | 0.83x (16) |
+| LaMAria, raw IMU, R_01 to R_03 | 0.60x (3) | 0.67x (2) | 0.70x (3) | 0.57x (3) | 0.94x (3) |
+| LaMAria, corrected IMU, R_01 to R_13 | 0.52x (13) | 0.53x (11) | 0.92x (13) | 0.42x (12) | 0.97x (13) |
+
+- **LaMAria R_11 to R_13 should not count here:** their ground truth covers only 13 to 18 of our poses. Without them:
+  [`results.md`](results.md).
+- Every sequence: `python -m msckf_gates.stage3_full_comparison` (report in `gate_out/stage3_full_comparison/`).
+- OpenVINS lost 2 and did not start on 2 TUM-VI sequences. sqrtVINS has no result on 1 EuRoC and 10 UZH-FPV ones.
+- Whole-run errors, so a later start is scored over less. OpenVINS starts 6 s after ours on EuRoC and UZH-FPV (median),
+  18 to 44 s in the Machine Hall. visloc starts 0.5 to 3 s before ours.
+- **On EuRoC ours is level with OpenVINS, not ahead.** Ours is better on 5 of 11. How much OpenVINS changes from run to
+  run is not known. (Corrected: the 1.07x given here before came from an MH_04 run that stopped after 113 of 1615 poses.)
+- **OpenVIO's lead on TUM-VI depends on the run.** One run gives 1.11x; a review with the median of 5 runs gives 1.00x
+  (EuRoC 1.12x). Not yet in the comparison script. With so few sequences neither gap is statistically firm.
+- Landmarks are off by default: `msckf_run --landmarks 50 --settled-velocity-sigma 0.2`. An image takes
+  7 ms (V1_02) to 11 ms (MH_05) on an idle machine.
+- On EuRoC ours starts from ground-truth biases as prior and visloc from calibration biases. The others have none. It
+  does not matter for ours: from zero biases it is at 0.96x OpenVINS, 0.98x sqrtVINS, 1.11x OpenVIO and 1.04x visloc.
+- sqrtVINS lost LaMAria R_01, and R_06 with the corrected IMU. On LaMAria landmarks help some recordings
+  and hurt others: R_08 2.03 to 0.85 m, R_12 8.1 to 12.3 m.
+- Corrected LaMAria against OpenVIO is close: ours is better on 7 of 13. visloc lost R_10, but beats ours on the two
+  longest, R_12 and R_13. Our noise setting there (x2, 1 px) was chosen on the same 13 recordings.
+  OpenVINS and sqrtVINS ship no LaMAria config: they ran their EuRoC settings with the datasheet IMU noise.
+- "Ours, default" has no landmarks, no settled-velocity option and, except on LaMAria, no FEJ.
+- The table is without `--settled-travel`, which came later.
+- Weak spots with landmarks: V1_03, V2_02 and V2_03 (about 2x OpenVINS) and TUM-VI corridor2 (4x).
+
+**Tracker study, EuRoC (11 sequences).** Median ATE with 50 landmarks over that of the current tracker:
+
+| Tracker | V1_03, V2_02, V2_03 | All 11 |
+|---|---:|---:|
+| Current (Basalt flow, 0.2 px forward-backward check) | 1.00x | **1.00x** |
+| Current with a 1.0 px check | 0.61x | 1.09x |
+| Current with a 1.0 px check and a denser grid | 0.63x | 1.19x |
+| Our OpenCV KLT | **0.51x** | 1.34x |
+
+Longer tracks help the hard Vicon rooms and hurt the Machine Hall. Over all 41 sequences the 1.0 px check is level (0.99x)
+and the KLT is worse (2.17x on TUM-VI with 3 runs lost, 1.40x on UZH-FPV). **Decision: the current tracker stays.**
+
+**Do features get lost or drift?** EuRoC, scored with ground-truth poses (`msckf_gates.stage3_track_quality`):
+
+| Tracker | Lost in view per image, hard Vicon / Machine Hall | Over 3 px off after 10 images, hard Vicon / Machine Hall |
+|---|---:|---:|
+| Ours (Basalt's; visloc the same) | 37 % / 8.6 % | **11 % / 7 %** |
+| Ours with a 1.0 px check | 24 % / 4.5 % | 15 % / 10 % |
+| Our OpenCV KLT | **19 % / 2.8 %** | 18 % / 12 % |
+| OpenVIO, tracker only | 22 % / 6.3 % | 30 % / 16 % |
+| OpenVIO with re-finding | 22 % / 5.6 % | 30 % / 17 % |
+| OKVIS2 | 23 % / 14 %, of it 12 / 9 found again | 19 % / 9 % |
+
+Ours drifts least and loses most in fast motion. The 0.2 px forward-backward check drops most of them. OKVIS2 finds more
+than half of its lost features again.
+
+## To do
+
+- [x] Long-lived landmarks: reviewed, committed (`28a9901`), full benchmark without regressions
+- [x] Tracker or filter: OpenVIO's tracks in our filter. The front end causes most of the gap in the hard Vicon rooms
+- [x] Tracker study on EuRoC
+- [x] Tracker study on TUM-VI and UZH-FPV
+- [ ] Find why longer tracks hurt the Machine Hall
+- [x] Choose the tracker, one for all datasets: the current one
+- [x] Full comparison with OpenVINS, sqrtVINS, OpenVIO and visloc
+  - [x] EuRoC, TUM-VI, UZH-FPV
+  - [x] Ours on EuRoC also without ground-truth biases
+  - [x] LaMAria with raw IMU, 3 recordings
+  - [x] LaMAria with corrected IMU, 13 recordings
+- [x] Measure lost and drifting features against Basalt, visloc, OKVIS2 and OpenVIO
+- [x] Window of 20 images and 150 landmarks: 0.92x on EuRoC, 1.00x on TUM-VI, 0.99x on UZH-FPV, but 43 ms per image on
+  MH_05 instead of 11. 11 images and 50 landmarks stay
+- [x] Tracker options that lose fewer features (with landmarks), ATE over that of the current tracker: 0.88x on EuRoC,
+  0.87x on TUM-VI, 1.05x on UZH-FPV. Level with OpenVIO on the first two. Off by default
+- [ ] Decide on them as default: rotation and UZH-FPV's 45 degree flights (1.17x) get worse. LaMAria is not run
+- [ ] Find why landmarks make the filter overconfident (yaw NEES 0.8 to 4.6 on EuRoC). `--landmark-drift` widens the
+  uncertainty but costs accuracy (1.10x)
+- [x] Review the tracker study, track quality and comparison code
+- [ ] Decide if landmarks become the default
+- [ ] Simulation gate: still fails
+
+**With the candidate tracker** `--settled-travel 0.5` gives 0.865x on EuRoC, 0.883x on TUM-VI and 1.072x on UZH-FPV (ATE
+over the current tracker without the wait; 0.877x, 0.873x and 1.048x without the wait). Against the other systems, with
+ARE and NEES: [`results.md`](results.md).
+
+**On LaMAria** the wait changes the ATE by less than 1 % (13 recordings with corrected IMU, 3 raw, both trackers). The
+candidate tracker is about 5 % worse there with corrected IMU: confirm with `stage3_stored_runs` once LaMAria's dataset
+support is in.
+
+**Next, in this order.** One change at a time, each with its own test and benchmark:
+
+1. [x] FEJ and landmarks wait for real motion after a rest (`--settled-travel 0.5`, m; at most 10 s without the
+   zero-velocity update). ATE 0.965x on EuRoC (V1_03 0.150 to 0.105 m, the others level on average), 1.009x on UZH-FPV, 0.996x on TUM-VI. The yaw NEES falls
+   on all three. Off by default; recommended with landmarks
+2. [ ] Drift by condition: where does it break? Cut every recording into stretches of a few seconds. For each: turn rate,
+   tracked features, speed, distance to the scene, standing still or turning in place, and the yaw, scale and position
+   drift. Also the claimed against the real drift: does the filter know it is in trouble? Same script for all systems,
+   as far as they record it. Result: limits such as "above X deg/s the yaw drift triples". Judge the next change by it
+3. [ ] Fast turns: match to the detection image (4 levels, skipping failed ones) when the features move fast, to the
+   previous image otherwise. V2_03, 64 to 76 s: 66 % of the features survive an image (median) against 3 % with the
+   current tracker, 9 % with 5 levels, 44 % with OpenVIO's. Everywhere it gives 0.39x on the hard Vicon rooms but 1.24x in
+   the Machine Hall. Success: near 0.39x and 1.0x. Check the threshold on TUM-VI and UZH-FPV
+4. [ ] Goal check, fair comparison: medians of repeated OpenVIO and OpenVINS runs, reject runs that cover too little of a sequence
+5. [ ] Choose landmarks by quality. Today the oldest tracks win. Spread them over the image, prefer a well-determined
+   depth, keep some far ones for the heading. A landmark's first estimate is frozen for FEJ when it is added, at 1 degree
+   of parallax or more, so a poor depth stays.
+   - [ ] First measure how far depths move after that, against the parallax at the start
+   - [ ] Then OpenVIO's depth check (depth uncertainty over depth): add the landmark later, once its depth is good. Until
+     then its track updates the window
+6. [ ] Eject landmarks whose errors stay much larger than the others'. The chi-square gate rarely fires at 2 px
+7. [ ] Gyro prediction in the tracker for fast turns, with the filter's bias. Loosen the backward check only there
+8. [ ] Epipolar check that a plane or a pure rotation cannot fool: count how often the 8-point fit is degenerate, then
+   the gyro's rotation and 2 points. A homography is the fallback
+
+5 to 8 are only needed before stage 4 if the goal check fails.
+
+**Ideas to check later:**
+
+- [ ] Before stage 4: the filter claims too little yaw drift (EuRoC 0.33 deg against a real 0.91).
+  It starts nearly certain of its yaw, so most of what it claims is drift. Find the cause, do not just inflate it
+- [ ] What the filter claims for its scale drift: from the covariance, no scale state today. Real one: about 1 %
+- [ ] Correct the time offset of UZH-FPV's ground truth, for all systems alike (8 to 17 ms indoors)
+- [ ] Keyframe-like window: keep some older, well-spaced clones for more baseline at the same size (as visloc does)
+- [ ] Lower gyro noise with 1 px: 0.86x on EuRoC in a review, the best of about 18 settings. Needs TUM-VI and UZH-FPV
+- [ ] UZH-FPV: why the 45 degree and the forward flights want different gyro noise
+- [ ] TUM-VI corridor2 and slides3: worse than OpenVINS and OpenVIO, cause unknown
+- [ ] Re-find lost landmarks (needs the filter's prediction in the tracker)
+- [ ] Brightness correction in the tracker
+- [ ] Huber weights instead of accept or reject
+
+**Dropped:** larger windows, more landmarks, `--landmark-drift`, a looser backward check everywhere, a fixed 5 or 10 degree
+parallax for landmarks (1.13x and 1.15x in the review).

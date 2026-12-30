@@ -36,7 +36,8 @@ Msckf::Msckf(CameraModelPtr camera, const ImuInitState& init, const Sophus::SO3d
              double t_d, const Eigen::Matrix<double, 7, 7>& calib_cov, const MsckfOptions& options)
     : camera_(std::move(camera)), options_(options), state_(init, R_IC, p_IC, t_d, options.state, calib_cov),
       stationarity_(options.zero_velocity, pixelsPerRadian(*camera_)),
-      settled_(std::isinf(options.settled_velocity_sigma)) {}
+      settled_(std::isinf(options.settled_velocity_sigma) && options.settled_travel_m <= 0.0),
+      travelled_(init.nav.p_GI), has_travelled_(options.settled_travel_m <= 0.0), last_image_time_(init.t - t_d) {}
 
 void Msckf::addImu(const ImuSample& sample) { imu_.push_back(sample); }
 
@@ -47,12 +48,14 @@ FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>&
   if (options_.zero_velocity.enabled) stationarity_.addFrame(bearings(seen, t_cam + state_.t_d));
   if (options_.zero_velocity.enabled && holdStill(t_cam + state_.t_d)) {
     result.zero_velocity = true;
+    travelled_ = Eigen::AlignedBox3d(state_.nav.p_GI);
     result.velocity_sigma = state_.bodyVelocitySigma();
     result.T_GI = Sophus::SE3d(state_.nav.R_GI, state_.nav.p_GI);
     result.cov_pose = state_.P.topLeftCorner<6, 6>();
   } else {
     addMovingImage(t_cam, seen, &result);
   }
+  last_image_time_ = t_cam;
   if (!settled_) state_.resetFirstEstimates();
   result.settled = settled_;
   result.landmarks.in_state = static_cast<int>(state_.landmarks().size());
@@ -66,7 +69,7 @@ void Msckf::addMovingImage(double t_cam, const std::vector<FeatureTrack>& seen, 
   const Eigen::Vector3d omega = propagate(state_, imu_, t_cam + state_.t_d, options_.noise);
   state_.addClone(t_cam, omega);
   result->velocity_sigma = state_.bodyVelocitySigma();
-  updateSettled(result->velocity_sigma);
+  updateSettled(t_cam, result->velocity_sigma);
 
   // 2. Landmarks and tracks.
   const std::vector<FeatureTrack> of_landmarks = takeLandmarkObservations(seen, &result->landmarks);
@@ -84,10 +87,21 @@ void Msckf::addMovingImage(double t_cam, const std::vector<FeatureTrack>& seen, 
   if (windowIsFull()) state_.marginalizeClone(0);
 }
 
-// Settled when this image and a window of images before it had a velocity uncertainty below the limit.
-void Msckf::updateSettled(double velocity_sigma) {
+// Settled when this image and a window of images before it had a velocity uncertainty below the limit, and the device
+// has moved.
+void Msckf::updateSettled(double t_cam, double velocity_sigma) {
   settled_images_ = velocity_sigma <= options_.settled_velocity_sigma ? settled_images_ + 1 : 0;
-  settled_ = std::isinf(options_.settled_velocity_sigma) || settled_images_ > options_.max_clones;
+  updateTravel(t_cam);
+  const bool velocity_known = std::isinf(options_.settled_velocity_sigma) || settled_images_ > options_.max_clones;
+  settled_ = velocity_known && has_travelled_;
+}
+
+// Later stops do not count: the scale and the biases stay known.
+void Msckf::updateTravel(double t_cam) {
+  moving_time_ += t_cam - last_image_time_;
+  travelled_.extend(state_.nav.p_GI);
+  const bool far_enough = travelled_.diagonal().norm() >= options_.settled_travel_m;
+  has_travelled_ = has_travelled_ || far_enough || moving_time_ >= options_.settled_max_wait;
 }
 
 bool Msckf::windowIsFull() const { return static_cast<int>(state_.clones().size()) > options_.max_clones; }

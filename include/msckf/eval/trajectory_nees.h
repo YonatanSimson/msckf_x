@@ -4,9 +4,23 @@
 #include "msckf/eval/trajectory.h"
 
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace msckf::eval {
+
+/// A pose with the covariance of its [dtheta, dp] error, as for poseNees.
+struct UncertainPose {
+  double t = 0.0;
+  Sophus::SE3d T_GI;
+  Matrix6d cov = Matrix6d::Zero();
+};
+
+/// Reads the recording format of OpenVINS's evaluation tools: "t tx ty tz qx qy qz qw" and the upper triangles of the
+/// orientation's (body frame) and the position's 3x3 covariance, row by row. Their cross covariance is not in it.
+/// @throws std::runtime_error if the file cannot be read or a line has not 20 numbers.
+std::vector<UncertainPose> readUncertainPoses(const std::string& path);
 
 /// NEES of one pose, whole and split about gravity.
 struct TrajectoryNeesSample {

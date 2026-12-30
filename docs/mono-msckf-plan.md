@@ -74,7 +74,7 @@ The gate FAILs on 15 divergences (14 plus outdoor_45_1 at 13.2 m, 10 % of its 13
 - **Stage 3 (MSCKF):** runs on simulation (`stage3_sim`: handheld consistent; fast rotation and cart overconfident with FEJ) and on every real sequence on disk (`stage3_real`, table above; FEJ audited 2026-10-19: equations and code correct, the penalty is the initialization transient, Stage 3 "FEJ audit"; the sweep gates the no-FEJ run, user decision). `stage3_observability` PASS. Baselines measured by `stage3_baselines`.
 - **Stage 3 equation audit (2026-10-17):** nine deviations from the plan artifact, listed in Stage 3 "Equation audit"; open ones are the error-state order, the missing ESKF reset Jacobian, non-FEJ extrinsic and bias Jacobians, and short tracks dropped at marginalization. Triangulation now uses anchored inverse depth (user decision, 2026-10-17).
 - **Stage 1's full milestone:** the success criterion "VIO ATE over the next 10 s" needs the Stage 3 filter. Init results are judged on the hand-off state until then.
-- **Benchmarks:** full run `~/benchmark/2026-10-19_234546` (this session's changes, staged) against the previous runs: 0 regressions, 0 degraded (stage3_real: 15 improved, 353 new metrics from the new sequences and baseline ratios); 201/201 unit tests. FAILs: `stage3_real` (14 divergences, all front-end track length: UZH-FPV ×13, V1_02), `stage3_sim` (known: handheld extrinsic translation 2.7 mm vs 1 mm; fast rotation FEJ NEES in band 88 % / 0.6 % vs 90 %), `stage3_baselines` (reported FAIL only because it had no gated check; it now gates on OpenVINS runs), `stage1_tracker` and `basalt_flow_check` (known, deferred). The follow-up run `~/benchmark/2026-10-20_011648` (`stage3_baselines` + `stage3_real` together, all 16 UZH-FPV sequences) is the one to quote for the measured ratios: 0 regressions; its 73 "degradations" are 70 back-end timings (the two benchmarks shared the CPU) and OpenVINS's own MH_04 result moving between runs (0.156 → 0.043 m; it is not deterministic run to run), which moved our ratio. `stage3_baselines` FAILs there on OpenVINS's three LaMAria runs: its EuRoC template uses the static initializer and LaMAria never rests; the generated config now turns its dynamic initializer on, results in Stage 3 "Baselines".
+- **Benchmarks:** full run `~/benchmark/2026-10-19_234546` (this session's changes, staged) against the previous runs: 0 regressions, 0 degraded (stage3_real: 15 improved, 353 new metrics from the new sequences and baseline ratios); 201/201 unit tests. FAILs: `stage3_real` (14 divergences, all front-end track length: UZH-FPV ×13, V1_02), `stage3_sim` (known: handheld extrinsic translation 2.7 mm vs 1 mm; fast rotation FEJ NEES in band 88 % / 0.6 % vs 90 %), `stage3_baselines` (reported FAIL only because it had no gated check; it now gates on OpenVINS runs), `stage1_tracker` and `basalt_flow_check` (known, deferred). The follow-up run `~/benchmark/2026-10-20_011648` (`stage3_baselines` + `stage3_real` together, all 16 UZH-FPV sequences) is the one to quote for the measured ratios: 0 regressions; its 73 "degradations" are 70 back-end timings (the two benchmarks shared the CPU) and OpenVINS's own MH_04 result moving between runs (0.156 → 0.043 m; found later: that run stopped after 113 of 1615 poses), which moved our ratio. `stage3_baselines` FAILs there on OpenVINS's three LaMAria runs: its EuRoC template uses the static initializer and LaMAria never rests; the generated config now turns its dynamic initializer on, results in Stage 3 "Baselines".
 
 **The user's working rules** (also in `~/.claude/CLAUDE.md` and the repo's `CLAUDE.md`):
 - **Git:** never `git commit` or `git push` (nor amend, rebase, tag or force-push). Stage, then propose a commit message ending with the Co-Authored-By line. The user commits and pushes.
@@ -1079,9 +1079,9 @@ Whole-run ATE, geometric mean over the sequences both finished, count in bracket
 | LaMAria, raw IMU, R_01 to R_03 | 0.60x (3) | 0.67x (2) | 0.70x (3) | 0.57x (3) |
 | LaMAria, corrected IMU, R_01 to R_13 | 0.52x (13) | 0.53x (11) | 0.92x (13) | 0.42x (12) |
 
-- **Better than OpenVINS on TUM-VI and UZH-FPV, level on EuRoC.** On EuRoC ours is better on 5 of 11. The ratio depends
-  on the OpenVINS run: 0.95x with three benchmark runs, 1.07x with that of 2026-10-20 (MH_04 0.043 instead of 0.156 m).
-  Next: a median of repeated OpenVINS runs.
+- **Better than OpenVINS on TUM-VI and UZH-FPV, level on EuRoC.** On EuRoC ours is better on 5 of 11. How much
+  OpenVINS varies is unknown: three of the four stored MH_04 results are identical. Corrected: the 1.07x given here
+  before used the MH_04 run of 2026-10-20 (0.043 m), which stopped after 113 of 1615 poses. Next: repeated OpenVINS runs.
 - **OpenVIO is the one to beat:** ahead on EuRoC and TUM-VI.
 - **Ours lost no run.** OpenVINS lost 2 and gave no result on 2 (TUM-VI).
 - **The ground-truth bias prior does not matter on EuRoC:** from zero biases 0.96x, 0.98x, 1.11x and 1.04x.
@@ -1145,6 +1145,58 @@ landmark: NEES 0.65, and the position error falls from 0.068 to 0.031 m. On EuRo
 - UZH-FPV's indoor 45 degree flights: 1.02x to 1.07x, with the candidate's tracks 1.22x to 1.30x. The yaw NEES
   there is 7.6 without landmarks already.
 - Not run on TUM-VI, LaMAria and the other flights. All of this stays off by default.
+
+### FEJ and landmarks wait for motion (2026-12-29)
+
+**Defect.** "Settled" (FEJ and landmarks on) asked only for a velocity sigma of at most 0.2 m/s over a window of images.
+A device at rest passes: V1_03 settled after 0.6 s, before takeoff, and took 50 landmarks within 0.3 s at 6.2 s, with
+almost no baseline.
+
+**Change.** `--settled-travel M`: the positions since the start or the last stop must also have spanned M once (diagonal
+of their bounding box), or 10 s must have passed without the zero-velocity update. That limit also counts slow creep and
+rest which the update misses. Turning in place is no travel. Later stops do not unsettle the filter. Default 0: output identical to before.
+
+50 landmarks, current tracks, median of 3 runs (`stage3_tracker_study`, `stage3_stored_runs`). NEES per degree of
+freedom, median over the sequences, one run (`stage3_consistency`):
+
+| Dataset, 0.5 m | ATE over no wait | ARE, deg | NEES yaw | NEES position |
+|---|---:|---:|---:|---:|
+| EuRoC (11) | 0.965x | 1.30 to 1.28 | 4.6 to 3.1 | 4.6 to 3.7 |
+| UZH-FPV (16) | 1.009x | 1.31 to 1.32 | 7.7 to 6.8 | 2.8 to 2.8 |
+| TUM-VI (14) | 0.996x | 1.49 to 1.45 | 2.0 to 1.4 | 1.8 to 1.7 |
+
+- **The ATE gain is V1_03:** 0.150 to 0.105 m, position NEES 11.2 to 2.8. V2_02 and V2_03 do not change: their tracks
+  break in fast turns. Worst: UZH-FPV outdoor_forward_3, 0.468 to 0.524 m. V1_03's rotation error
+  rises from 1.96 to 2.14 deg. MH_02 is 8 % worse, V1_02 10 % better.
+- **Six runs settle by the 10 s limit, not by the span:** MH_02 and UZH-FPV outdoor_forward_3 and _5, indoor_forward_5,
+  _7 and _10. The UZH-FPV ones are nearly still (below 0.1 m/s) for most of it. Not tested if the limit costs accuracy.
+- 1 m instead of 0.5 m: 0.974x on EuRoC. The threshold is not critical.
+- **Tried and dropped:** the distance from the resting place instead of the span, 1.010x. MH_01 is shaken to and fro by
+  hand for 20 s, stays within 0.5 m and settled only after 47 s (0.054 to 0.101 m).
+- **With the candidate tracker** the wait adds little: 0.877x to 0.865x on EuRoC (V1_03 0.100 to 0.080 m), 0.873x to
+  0.883x on TUM-VI, 1.048x to 1.072x on UZH-FPV, all over the current tracker without the wait.
+- LaMAria (walking, 13 recordings with corrected IMU, 3 raw): the wait changes the ATE by less than 1 %.
+- **Recommended with landmarks.**
+
+**Evaluation from the repository only (2026-12-30).** `scripts/run_systems_tables.sh` scores ours, OpenVINS, sqrtVINS,
+visloc and OpenVIO the same way and writes the tables of README.md and docs/results.md. Decisions:
+
+- **Drift, not heading:** the starting heading is a free choice. Yaw drift, scale error and scale drift are measured over
+  path segments (`drift.py`).
+- LaMAria R_11 to R_13 are left out: sparse ground truth, 13 to 18 poses. Yaw drift and scale leave out ground truth with
+  holes over 5 s and correct its clock (UZH-FPV indoors: 8 to 17 ms late).
+- **No ranking by yaw NEES:** it holds each system's starting uncertainty. Ours starts nearly certain, so most of
+  what it claims is drift: 0.33 deg on EuRoC against a real 0.91 deg. To be solved before stage 4.
+
+**How landmarks are chosen today.** Tracks that span the window, at least 1 degree of parallax, the oldest first while
+there is room. No ranking by depth, distance or place in the image. A landmark leaves when its track is lost, after two
+gate rejections in a row, or when its depth moves 30 % from the first estimate. Its rows leave the covariance, which is
+exact marginalization: what a bad landmark already did to the pose stays. So the choice matters more than the ejection.
+
+**The epipolar check** (KLT and the candidate tracker) uses the linear 8-point fit, which a plane or a pure rotation
+makes degenerate, and nothing detects that. Planned: the gyro's rotation and 2 points, which a plane does not fool.
+
+The order of the next steps is in [`progress.md`](progress.md).
 
 ### UZH-FPV: the IMU noise (2026-12-26)
 
@@ -1333,7 +1385,7 @@ The plan's accuracy target is "ATE within 20 % of OpenVINS mono, run as a binary
 | EuRoC MH_01 | **0.117** | 0.119 | 2.598 | div |
 | EuRoC MH_02 | 0.213 | **0.109** | 0.837 | 5.808 |
 | EuRoC MH_03 | **0.126** | fail | 0.293 | 0.959 |
-| EuRoC MH_04 | **0.043** | 0.196 | 0.356 | 1.171 |
+| EuRoC MH_04 | 0.043 (invalid: 113 of 1615 poses) | **0.196** | 0.356 | 1.171 |
 | EuRoC MH_05 | 0.469 | 0.421 | **0.306** | 1.459 |
 | EuRoC V1_01 | **0.059** | 0.070 | 0.126 | 3.679 |
 | EuRoC V1_02 | 0.067 | **0.054** | div | div |

@@ -123,10 +123,15 @@ def run_setting(seq: Sequence, setting: Setting, options: list[str], out: Path) 
         run([tool("msckf_run"), *seq.cam, "--tracks", sequences.tracks_csv(seq), "--imu-yaml", seq.imu_yaml,
              "--gt", seq.gt, "--bias", seq.bias, *seq.noise,
              *setting.options, *options, "--out", d], log=f"{d}.log")  # fmt: skip
-        score = score_run(seq, d)
+        return scored(seq, d)
     except RuntimeError as e:
         print(f"{seq.name} {setting.label}: FAILED ({e})")
         return None
+
+
+def scored(seq: Sequence, d: Path) -> Result:
+    """The scores of a finished run in d."""
+    score = score_run(seq, d)
     limit = MAX_ATE_FRACTION * fnum(read_csv(d / "eval" / "metrics.csv")[0]["length_m"])
     frames = read_csv(d / "frames.csv")
     return Result(

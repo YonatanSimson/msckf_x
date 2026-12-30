@@ -29,7 +29,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 UP = np.array([0.0, 0.0, 1.0])
 MAX_SHIFT_S = 0.03
-MAX_GAP_S = 0.05  # between ground-truth samples, as msckf_run
+MAX_GAP_S = 0.051  # between ground-truth samples: 20 Hz and the rounding of its times
 ITERATIONS = 20
 
 

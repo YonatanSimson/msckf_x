@@ -6,7 +6,7 @@
 //   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car] [--runs N] [--duration S]
 //                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N]
 //                  [--landmarks N] [--landmark-drift PX] [--settled-velocity-sigma MPS] [--pixel-noise PX]
-//                  [--pixel-walk PX] [--zupt-shake PX]
+//                  [--settled-travel M] [--pixel-walk PX] [--zupt-shake PX]
 //                  [--min-parallax DEG] [--init-scale K]
 //                  [--depth-stats] [--oracle-jacobians] [--oracle-selection] [--filter-noise-scale K]
 //                  [--no-perturb] --out DIR
@@ -46,6 +46,7 @@ struct Args {
   double filter_noise_scale = 1.0;  // filter's pixel sigma / simulated
   double init_scale = 1.0;  // scales every initial sigma (SimRunConfig)
   double settled_velocity_sigma = filter::MsckfOptions{}.settled_velocity_sigma;
+  double settled_travel_m = filter::MsckfOptions{}.settled_travel_m;
   bool depth_stats = false, oracle_jacobians = false, oracle_selection = false;  // diagnosis, with the true landmarks
   bool fej = true, extrinsic = true, time_offset = true, perturb = true;
 };
@@ -61,6 +62,7 @@ int run(const Args& a) {
   options.landmarks.max_landmarks = a.landmarks;
   options.landmarks.drift_px = a.landmark_drift_px;
   options.settled_velocity_sigma = a.settled_velocity_sigma;
+  options.settled_travel_m = a.settled_travel_m;
   options.update.min_parallax_deg = a.min_parallax_deg;
   options.zero_velocity.max_shake_px = a.zupt_shake_px;
 
@@ -146,6 +148,7 @@ int main(int argc, char** argv) {
       else if (arg == "--duration") a.duration = std::stod(next());
       else if (arg == "--clones") a.clones = std::stoi(next());
       else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
+      else if (arg == "--settled-travel") a.settled_travel_m = std::stod(next());
       else if (arg == "--landmarks") a.landmarks = std::stoi(next());
       else if (arg == "--landmark-drift") a.landmark_drift_px = std::stod(next());
       else if (arg == "--pixel-noise") a.pixel_noise = std::stod(next());

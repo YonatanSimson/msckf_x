@@ -5,6 +5,9 @@
 #include "msckf/eval/trajectory_nees.h"
 
 #include <cmath>
+#include <fstream>
+#include <stdexcept>
+#include <string>
 
 namespace msckf::eval {
 namespace {
@@ -41,6 +44,38 @@ TEST(TrajectoryNees, ScalesALaterPositionErrorByItsSigma) {
 
   ASSERT_TRUE(n);
   EXPECT_NEAR(n->pose.position, 4.0, 1e-9);
+}
+
+TEST(ReadUncertainPoses, PutsBothTrianglesIntoTheirBlocks) {
+  const std::string path = testing::TempDir() + "uncertain_poses.txt";
+  std::ofstream(path) << "# header\n1.5 1 2 3 0 0 1 0 11 12 13 22 23 33 44 45 46 55 56 66\n";
+
+  const std::vector<UncertainPose> poses = readUncertainPoses(path);
+
+  ASSERT_EQ(poses.size(), 1u);
+  EXPECT_EQ(poses[0].t, 1.5);
+  EXPECT_NEAR(poses[0].T_GI.so3().log().norm(), M_PI, 1e-12);  // half a turn about z
+  EXPECT_EQ(poses[0].cov(2, 1), 23.0);
+  EXPECT_EQ(poses[0].cov(3, 5), 46.0);
+  EXPECT_EQ(poses[0].cov(0, 3), 0.0);
+}
+
+// Body y is up. A yaw error of 0.03 rad against the sigma of the body's y axis, 0.01: the covariance is body-frame.
+TEST(ReadUncertainPoses, CovarianceIsOfTheBodyFrameError) {
+  const std::string path = testing::TempDir() + "tilted_pose.txt";
+  std::ofstream(path) << "1 0 0 0 0.70710678118654752 0 0 0.70710678118654752 4e-4 0 0 1e-4 0 4e-4 1 0 0 1 0 1\n";
+
+  const UncertainPose p = readUncertainPoses(path).front();
+  const Sophus::SE3d turn(Sophus::SO3d::rotZ(0.03), Eigen::Vector3d::Zero());
+
+  EXPECT_NEAR(attitudeNees(p.T_GI, p.cov, turn * p.T_GI).yaw, 9.0, 1e-6);
+}
+
+TEST(ReadUncertainPoses, RefusesPosesWithoutCovariance) {
+  const std::string path = testing::TempDir() + "poses_only.txt";
+  std::ofstream(path) << "1.5 1 2 3 0 0 0 1\n";
+
+  EXPECT_THROW(readUncertainPoses(path), std::runtime_error);
 }
 
 // Tilted estimate, sigma 0.01 rad about the body x and y axes and 0.02 rad about z.

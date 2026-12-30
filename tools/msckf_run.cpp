@@ -5,6 +5,7 @@
 //             [--gyro-bias-sigma RPS] [--acc-bias-sigma MPS2]
 //             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
 //             [--in-place] [--landmarks N] [--landmark-drift PX] [--settled-velocity-sigma MPS]
+//             [--settled-travel M]
 //
 // Sequences in EuRoC layout (EuRoC, TUM-VI, LaMAria and KITTI conversions)
 // with the front end's tracks (tracker_eval tracks). Initializes with the
@@ -25,6 +26,8 @@
 // --landmarks N: keep up to N long-lived landmarks in the state (needs FEJ; default none).
 // --landmark-drift: tracking drift of the landmarks the filter expects, px per image (default 0).
 // --settled-velocity-sigma: FEJ and landmarks wait until the velocity is known this well (default: no wait).
+// --settled-travel: they also wait until the motion since the start or the last stop spanned this much, m (default 0),
+// or for 10 s without the zero-velocity update.
 // The extrinsic and time offset start at the calibration (Kalibr's timeshift_cam_imu,
 // when the camchain or sensor.yaml has it) and are estimated.
 //
@@ -66,6 +69,7 @@ struct Args {
   double min_baseline_m = filter::UpdateOptions{}.min_baseline_m;
   double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
   double settled_velocity_sigma = filter::MsckfOptions{}.settled_velocity_sigma;
+  double settled_travel_m = filter::MsckfOptions{}.settled_travel_m;
   std::string bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
@@ -173,6 +177,7 @@ filter::MsckfOptions filterOptions(const Sequence& s, const Args& a) {
   options.landmarks.max_landmarks = a.landmarks;
   options.landmarks.drift_px = a.landmark_drift_px;
   options.settled_velocity_sigma = a.settled_velocity_sigma;
+  options.settled_travel_m = a.settled_travel_m;
   options.state.fej = a.fej;
   options.zero_velocity.enabled = a.zupt;
   options.zero_velocity.max_shake_px = a.zupt_shake_px;
@@ -295,6 +300,7 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--acc-bias-sigma") a.acc_bias_sigma = std::stod(next());
     else if (arg == "--clones") a.clones = std::stoi(next());
     else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
+    else if (arg == "--settled-travel") a.settled_travel_m = std::stod(next());
     else if (arg == "--landmarks") a.landmarks = std::stoi(next());
     else if (arg == "--landmark-drift") a.landmark_drift_px = std::stod(next());
     else if (arg == "--min-baseline") a.min_baseline_m = std::stod(next());
