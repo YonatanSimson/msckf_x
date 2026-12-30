@@ -31,13 +31,14 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 | 2026-10-18 | 3 | Review fixes: IMU feeding for slow IMUs, per-run failures in `stage3_real`, FEJ and no-FEJ both reported (no-FEJ 3–5× better on EuRoC); OpenVINS docs comparison | c40dd0e |
 | 2026-10-19 | 3 | FEJ audit (equations and code, read-only): FEJ correct; its cost is the initialization transient frozen into the first clones (Stage 3 "FEJ audit"). Plan moved to `docs/`, equations document corrected (Section 7.9 added). Decision: FEJ off for the first test sweep | — |
 | 2026-12-30 | 3 | Goal check against OpenVINS passed, rule fixed before the runs: ATE 0.81x EuRoC, 0.58x TUM-VI, 0.92x UZH-FPV, 0.47x LaMAria, no recording lost (`progress.md`). The setting is now the default (`msckf_run`, the gates' front end). Still open: the simulation gate fails | 99b05cd |
+| 2026-12-30 | 3 | Decision: the simulated cart starts from static initialization, not from a drawn velocity error. With the defaults no run runs away any more (worst 273 to 1.9 m). Open: overconfident with landmarks (from 3.6 s) and with FEJ (from 13 s) | — |
 
 ### Handover (2026-12-26)
 
 **Session 2026-12-26: the zero-velocity update was the main EuRoC gap.** Details and numbers: Stage 3 "Zero-velocity update: results". EuRoC went from 3.5x to 1.35x OpenVINS's published ATE, with no divergence, and FEJ no longer costs accuracy there. This supersedes, below: "V1_02 fails in the front end" (it was the stop at its start), "FEJ hurts on real data", and the 2026-10-19 sweep table. Next, in order:
 1. Initialization from zero biases: fixed for starts at rest (Stage 1b "Cold start"). Open: a cold start in motion, where the gyro bias must come from the images.
 2. UZH-FPV: fixed by its IMU noise, not by tracking (Stage 3 "UZH-FPV: the IMU noise"). This supersedes, below, every claim that short tracks cause its divergences. Gyro-aided prediction is shelved until accuracy needs it. Open: recheck the x4 inflation on EuRoC, TUM-VI and LaMAria.
-3. The simulated cart still diverges, and the zero-velocity update does not fix it.
+3. (Superseded 2026-12-30: started from static initialization the defaults no longer diverge, `progress.md`.) The simulated cart still diverges, and the zero-velocity update does not fix it.
 4. (Superseded 2026-12-30: FEJ with landmarks, once settled, is the default.) FEJ stays off by default: with the start and the noise fixed it is level on EuRoC and worse on UZH-FPV.
 
 #### Previous handover (2026-10-19)

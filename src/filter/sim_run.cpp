@@ -1,9 +1,14 @@
 #include "msckf/filter/sim_run.h"
 
+#include "msckf/init/static_init.h"
+
 #include <algorithm>
 #include <Eigen/Cholesky>
 
+#include <cmath>
+#include <functional>
 #include <random>
+#include <stdexcept>
 
 namespace msckf::filter {
 
@@ -15,27 +20,15 @@ const GroundTruth& truthAt(const SimData& d, double t) {
   return it == d.imu_truth.end() ? d.imu_truth.back() : *it;
 }
 
-}  // namespace
+/// Zero-mean normal vector with this sigma per axis.
+using Draw = std::function<Eigen::Vector3d(double sigma)>;
 
-std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraModelPtr& camera, const SimData& data,
-                                            const MsckfOptions& options, const SimRunConfig& config) {
+/// The true state g0 minus an error drawn from the initial covariance: true = estimate (+) error.
+ImuInitState perturbedStart(const GroundTruth& g0, const SimRunConfig& config, const Draw& draw) {
   using namespace imu_err;
-  const SimConfig& sc = sim.config();
-  std::mt19937_64 rng(config.seed);
-  std::normal_distribution<double> n01(0.0, 1.0);
-  const double k = config.perturb ? 1.0 : 0.0;
-  const auto draw = [&](double sigma) -> Eigen::Vector3d { return Eigen::Vector3d(n01(rng), n01(rng), n01(rng)) * sigma * k; };
-
-  size_t f0 = 0;
-  while (f0 < data.frames.size() && data.frames[f0].t_cam < config.t_start) ++f0;
-  if (f0 == data.frames.size()) return {};
-  const double t0 = data.frames[f0].t_cam + sc.time_offset;
-  const GroundTruth& g0 = truthAt(data, t0);
-
-  // true = estimate (+) error, so estimate = truth (-) error.
   ImuInitState init;
-  init.t = t0;
-  init.nav = sim.trueState(t0);
+  init.t = g0.t;
+  init.nav = g0.state;
   init.nav.R_GI = init.nav.R_GI * Sophus::SO3d::exp(-draw(config.sigma_theta));
   init.nav.p_GI -= draw(config.sigma_p);
   init.nav.v_GI -= draw(config.sigma_v);
@@ -46,6 +39,49 @@ std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraMo
       Eigen::Vector3d::Constant(config.sigma_v), Eigen::Vector3d::Constant(config.sigma_bg),
       Eigen::Vector3d::Constant(config.sigma_ba);
   init.P = sd.cwiseAbs2().asDiagonal();
+  return init;
+}
+
+double yawOf(const Sophus::SO3d& R) { return std::atan2(R.matrix()(1, 0), R.matrix()(0, 0)); }
+
+/// Static initialization at g0's time, moved to the true position and yaw, which it cannot know. For a device held level.
+ImuInitState staticStart(const std::vector<ImuSample>& imu, const GroundTruth& g0, const ImuNoise& noise,
+                         const SimRunConfig& config, const Draw& draw) {
+  StaticInitConfig static_config;
+  static_config.noise = noise;
+  static_config.acc_bias_sigma = config.static_acc_bias_sigma;
+  // The drawn prior error must not look like motion.
+  static_config.max_gravity_error = std::max(static_config.max_gravity_error, 5.0 * config.static_acc_bias_sigma);
+  static_config.acc_bias_prior = g0.acc_bias - draw(config.static_acc_bias_sigma);
+  StationarityCheck check;
+  std::optional<ImuInitState> init = staticInitialize(imu, g0.t, static_config, std::nullopt, &check);
+  if (!init) throw std::runtime_error("no static start: " + check.reason);
+  init->nav.R_GI = Sophus::SO3d::rotZ(yawOf(g0.state.R_GI) - yawOf(init->nav.R_GI)) * init->nav.R_GI;
+  init->nav.p_GI = g0.state.p_GI;
+  return *init;
+}
+
+}  // namespace
+
+std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraModelPtr& camera, const SimData& data,
+                                            const MsckfOptions& options, const SimRunConfig& config) {
+  using imu_err::kBa, imu_err::kBg, imu_err::kV;
+  const SimConfig& sc = sim.config();
+  std::mt19937_64 rng(config.seed);
+  std::normal_distribution<double> n01(0.0, 1.0);
+  const double k = config.perturb ? 1.0 : 0.0;
+  const auto draw = [&](double sigma) -> Eigen::Vector3d { return Eigen::Vector3d(n01(rng), n01(rng), n01(rng)) * sigma * k; };
+
+  size_t f0 = 0;
+  while (f0 < data.frames.size() && data.frames[f0].t_cam < config.t_start) ++f0;
+  if (f0 == data.frames.size()) return {};
+  const double t0 = data.frames[f0].t_cam + sc.time_offset;
+  GroundTruth g0 = truthAt(data, t0);
+  g0.t = t0;
+  g0.state = sim.trueState(t0);
+
+  const ImuInitState init =
+      config.static_start ? staticStart(data.imu, g0, options.noise, config, draw) : perturbedStart(g0, config, draw);
 
   const bool pe = options.state.estimate_extrinsic, pt = options.state.estimate_time_offset;
   const Eigen::Vector3d ext_theta = pe ? draw(config.sigma_ext_theta) : Eigen::Vector3d::Zero();

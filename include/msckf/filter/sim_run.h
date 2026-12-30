@@ -14,6 +14,7 @@ namespace msckf::filter {
 // or after t_start, minus an error drawn from the initial covariance (so the
 // NEES of a Monte Carlo set is meaningful). The same for the calibration, and
 // for the image center when options.state estimates it, with its sigma there.
+// With static_start it starts from static initialization instead, as a real device at rest does.
 struct SimRunConfig {
   double t_start = 1.0;
   double sigma_theta = 0.5 * M_PI / 180.0;  // rad, each axis
@@ -25,6 +26,10 @@ struct SimRunConfig {
   double sigma_ext_p = 0.01;                    // m
   double sigma_td = 0.005;                      // s
   bool perturb = true;  // draw the initial errors; false starts at the truth
+  /// Static initialization on the second before t_start; throws when the device moves there. Its position and yaw are
+  /// the true ones, its accelerometer bias prior is off by a draw with static_acc_bias_sigma.
+  bool static_start = false;
+  double static_acc_bias_sigma = 0.1;  // m/s^2, msckf_run's for an unknown bias
   uint64_t seed = 1;
 };
 

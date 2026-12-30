@@ -118,18 +118,26 @@ than half of its lost features again.
   |---|---:|---:|---:|
   | Handheld | 4.8 to **2.8 cm** | 3.3 | 2.9 |
   | Fast rotation | 8.0 to **6.5 cm** | **4.2, fails** (6.5 before) | **3.7, fails** (4.4 before) |
-  | Survey cart, reported only | 557 to 39 m (no FEJ: 24 m) | 1186 | 9.2 |
+  | Survey cart, reported only, new start (below) | **0.39 m** | 31.6 | 7.3 |
 
 - [ ] **The simulated survey cart, before stage 4.** There is no recorded cart data yet, so this is simulation only
-  - The 39 m are an RMSE that one run of 273 m sets. Median 0.5 m over about 46 m, 47 of 50 runs under 5 m. Without FEJ:
-    median 0.6 to 0.7 m, 48 of 50. The same run fails in every setting
-  - The filter is too sure in nearly all runs, not only in the bad ones
-  - The failing run goes wrong when the cart sets off. Its first update uses 2 features and the velocity NEES jumps from 6
-    to 183. Its depths, so its scale, are then 0.55 to 0.7 of the truth
-  - First 8 s, 20 runs, median error and position NEES per degree of freedom: 0.53 m and 12.9. With initial errors of 0.3x:
-    **0.16 m and 2.4**. With Jacobians at the true points: 0.32 m and 19.5. With only 3 degrees of parallax or more: 0.61 m
-    and 13.7. So most of it comes from the uncertain start
-  - To do: start the simulated cart from our static initialization, as a real one would. Then decide about the filter
+  - [x] Start from static initialization, as a real cart at rest (`msckf_sim_eval --static-start`, the gate's cart). Before,
+    it started with a drawn velocity error, and that caused the runaway runs. 50 runs, 60 s, about 45 m. "Too sure from":
+    when the position NEES leaves its band, after the start (`stage3_sim`):
+
+    | Start | Setting | Position RMSE | Median | Worst | Position NEES (3 is right) | Too sure from |
+    |---|---|---:|---:|---:|---:|---:|
+    | drawn errors | defaults | 38.6 m | 0.50 m | 273 m | 1186 | |
+    | static | defaults | 0.39 m | 0.18 m | 1.9 m | 31.6 | 7.5 s |
+    | static | landmarks, no FEJ | **0.25 m** | 0.19 m | 0.8 m | 684 | 3.6 s |
+    | static | FEJ, no landmarks | 6.9 m | 2.7 m | 20 m | 188 | 13.0 s |
+    | static | no FEJ, no landmarks | 0.64 m | 0.42 m | 1.4 m | **3.3** | 30.9 s, slightly |
+
+  - Landmarks and FEJ go wrong at different times, so probably for different reasons. FEJ without landmarks still drifts
+    far: 14 of 50 runs end more than 5 m off
+  - Landmarks without FEJ are too sure in every scenario (position NEES 26 handheld, 45 fast rotation). With FEJ, once
+    settled, handheld is honest (3.3)
+  - To do: find why FEJ goes wrong on the cart after 13 s, then what the landmarks add
 - [ ] TUM-VI corridor2 and UZH-FPV indoor_45_9: 3.8x and 2.9x worse than with the old gated setting (one run each). Without
   FEJ and landmarks but with the new tracker and biases, corridor2 is 2.9x worse too, so there it is mostly not the
   landmarks. On indoor_45_9 it mostly is (2.4x in the same benchmark)

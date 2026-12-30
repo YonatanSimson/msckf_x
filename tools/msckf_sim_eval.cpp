@@ -9,7 +9,10 @@
 //                  [--settled-travel M] [--image-center-sigma PX] [--pixel-walk PX] [--zupt-shake PX]
 //                  [--min-parallax DEG] [--init-scale K]
 //                  [--depth-stats] [--oracle-jacobians] [--oracle-selection] [--filter-noise-scale K]
-//                  [--no-perturb] --out DIR
+//                  [--no-perturb] [--static-start] --out DIR
+//
+// --static-start: start from static initialization, not from the truth with drawn errors. Needs a scenario at rest in
+// its first second (cart).
 //
 // Output: epochs.csv, one row per run and image: true speed, errors of the newest clone
 // (rotation in deg, position in m), velocity error (m/s), pose / orientation /
@@ -50,7 +53,7 @@ struct Args {
   double settled_travel_m = filter::MsckfOptions{}.settled_travel_m;
   double image_center_sigma = 0.0;  // px; of the simulated error and of the filter's prior
   bool depth_stats = false, oracle_jacobians = false, oracle_selection = false;  // diagnosis, with the true landmarks
-  bool fej = true, extrinsic = true, time_offset = true, perturb = true;
+  bool fej = true, extrinsic = true, time_offset = true, perturb = true, static_start = false;
 };
 
 int run(const Args& a) {
@@ -101,8 +104,9 @@ int run(const Args& a) {
     filter::SimRunConfig rc;
     rc.seed = static_cast<uint64_t>(1000 + r);
     rc.perturb = a.perturb;
+    rc.static_start = a.static_start;
     for (double* s : {&rc.sigma_theta, &rc.sigma_p, &rc.sigma_v, &rc.sigma_bg, &rc.sigma_ba, &rc.sigma_ext_theta,
-                      &rc.sigma_ext_p, &rc.sigma_td}) {
+                      &rc.sigma_ext_p, &rc.sigma_td, &rc.static_acc_bias_sigma}) {
       *s *= a.init_scale;
     }
     const auto epochs = filter::runFilterOnSimulation(sim, camera, data, options, rc);
@@ -170,6 +174,7 @@ int main(int argc, char** argv) {
       else if (arg == "--no-extrinsic") a.extrinsic = false;
       else if (arg == "--no-time-offset") a.time_offset = false;
       else if (arg == "--no-perturb") a.perturb = false;
+      else if (arg == "--static-start") a.static_start = true;
       else if (arg == "--out") a.out = next();
       else throw std::invalid_argument("unknown argument " + arg);
     }

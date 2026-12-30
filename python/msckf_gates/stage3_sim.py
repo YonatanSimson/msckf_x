@@ -3,10 +3,10 @@
 Runs tools/msckf_sim_eval (Monte Carlo over IMU noise, pixel noise and the
 initial error; every run shares the trajectory) per scenario: with msckf_run's
 defaults (gated: landmarks, FEJ once settled), with FEJ from the start and no
-landmarks, and without FEJ (both reported). Gated scenarios match the
+landmarks, and without FEJ, with and without landmarks (all reported). Gated scenarios match the
 priority datasets (user, 2026-10-11): handheld (TUM-VI, EuRoC) and
-fast_rotation (UZH-FPV). The cart is reported only (known overconfident at
-1 px, see the plan's Stage 3 status). Plan, Stage 3 metrics:
+fast_rotation (UZH-FPV). The cart is reported only (overconfident after its
+first 10 s, see docs/progress.md). Plan, Stage 3 metrics:
 
 - Consistency (gated): the Monte Carlo average NEES of orientation and of
   position (3 dof each) inside the chi-square 95 % band for the number of runs
@@ -19,7 +19,9 @@ fast_rotation (UZH-FPV). The cart is reported only (known overconfident at
   like the pose's, and at most MAX_EXT_POS_SHARE of the error it started with.
   Until 2026-12-30 its error had to be < 1 mm. How well it can be known depends
   on the motion (handheld: 2.2 mm), so the filter's own claim is the measure.
-- Reported: run-long mean NEES, final position error RMSE and
+- Start: the true state with drawn errors; the cart from static initialization,
+  as a real one at rest (since 2026-12-30).
+- Reported: run-long mean NEES and when it leaves the band, final position error RMSE and
   drift (% of path length), per-image filter time.
 """
 
@@ -34,7 +36,13 @@ import numpy as np
 from msckf_gates.common import DEFAULT_FILTER, FEJ_ONLY, GateReport, fnum, gate_out, nees_band, read_csv, run, tool
 
 DEFAULTS = "defaults"
-VARIANTS: dict[str, tuple[str, ...]] = {DEFAULTS: DEFAULT_FILTER, "FEJ": FEJ_ONLY, "no FEJ": ("--no-fej",)}
+VARIANTS: dict[str, tuple[str, ...]] = {
+    DEFAULTS: DEFAULT_FILTER,
+    "FEJ": FEJ_ONLY,
+    "no FEJ": ("--no-fej",),
+    "landmarks no FEJ": ("--landmarks", "50", "--no-fej"),
+}
+START: dict[str, tuple[str, ...]] = {"cart": ("--static-start",)}  # a real one starts at rest
 Variant = tuple[str, str]  # scenario, key of VARIANTS
 GATED = ["handheld", "fast_rotation"]
 REPORTED = ["cart"]
@@ -43,6 +51,7 @@ MAX_EXT_POS_SHARE = 0.5
 MAX_TD_MS = 0.5
 RUNS_PER_PART = 5
 MIN_RUN_SHARE = 0.99  # shortest run / longest
+SMOOTHING_S = 1.0
 MIN_INSIDE = 90.0  # % of epochs; 95 % for independent epochs, some slack for correlation
 
 
@@ -65,6 +74,13 @@ def load(paths: list[Path], expected_runs: int) -> tuple[Callable[[str], np.ndar
     return col, len(runs)
 
 
+def overconfident_from(t: np.ndarray, nees: np.ndarray, limit: float) -> float:
+    """First time (s) from which SMOOTHING_S of images average above the limit; inf when none do."""
+    n = max(1, int(np.searchsorted(t, t[0] + SMOOTHING_S)))
+    above = np.flatnonzero(np.convolve(nees, np.ones(n) / n, mode="valid") > limit)
+    return float(t[above[0]]) if above.size else float("inf")
+
+
 def evaluate(report, label, col, runs, gated):
     lo, hi = nees_band(runs, 3)
     for kind, what in (("ori", "orientation"), ("pos", "position"), ("ext_pos", "camera position")):
@@ -75,11 +91,13 @@ def evaluate(report, label, col, runs, gated):
             report.check(name + f", epochs inside band [{lo:.2f}, {hi:.2f}]", inside, ">=", MIN_INSIDE, "%")
         else:
             report.note(f"{name}: epochs inside band [{lo:.2f}, {hi:.2f}] {inside:.0f} %")
-        report.note(f"{name}: run-long mean {avg.mean():.2f}")
+        onset = overconfident_from(col("t")[0] - col("t")[0, 0], avg, hi)
+        report.note(f"{name}: run-long mean {avg.mean():.2f}, above the band from {onset:.1f} s after the start")
     pos = col("pos_err_m")[:, -1]
     rot = col("rot_err_deg")[:, -1]
     report.note(
-        f"{label}: final error RMSE over runs: position {np.sqrt(np.mean(pos**2)):.3f} m, "
+        f"{label}: final error RMSE over runs: position {np.sqrt(np.mean(pos**2)):.3f} m "
+        f"(median {np.median(pos):.3f}, worst {pos.max():.3f}), "
         f"rotation {np.sqrt(np.mean(rot**2)):.3f} deg; per-image time median "
         f"{np.median(col('time_ms')):.2f} ms, p99 {np.percentile(col('time_ms'), 99):.2f} ms"
     )
@@ -90,7 +108,7 @@ def part_cmd(args: argparse.Namespace, variant: Variant, first_run: int, d: Path
     scenario, key = variant
     runs = min(RUNS_PER_PART, args.runs - first_run + 1)
     cmd = [tool("msckf_sim_eval"), "--scenario", scenario, "--runs", runs, "--first-run", first_run,
-           "--duration", args.duration, *VARIANTS[key], "--out", d]  # fmt: skip
+           "--duration", args.duration, *VARIANTS[key], *START.get(scenario, ()), "--out", d]  # fmt: skip
     if args.min_parallax is not None:
         cmd += ["--min-parallax", args.min_parallax]
     if args.clones is not None:
