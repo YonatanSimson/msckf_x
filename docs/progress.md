@@ -108,10 +108,37 @@ support is in.
 1. [x] FEJ and landmarks wait for real motion after a rest (`--settled-travel 0.5`, m; at most 10 s without the
    zero-velocity update). ATE 0.965x on EuRoC (V1_03 0.150 to 0.105 m, the others level on average), 1.009x on UZH-FPV, 0.996x on TUM-VI. The yaw NEES falls
    on all three. Off by default; recommended with landmarks
-2. [ ] Drift by condition: where does it break? Cut every recording into stretches of a few seconds. For each: turn rate,
-   tracked features, speed, distance to the scene, standing still or turning in place, and the yaw, scale and position
-   drift. Also the claimed against the real drift: does the filter know it is in trouble? Same script for all systems,
-   as far as they record it. Result: limits such as "above X deg/s the yaw drift triples". Judge the next change by it
+2. [x] Drift by condition (`scripts/run_conditions.sh`, EuRoC, TUM-VI, UZH-FPV; RMS over stretches all systems have).
+   Yaw drift in 20 s, by the share of our features that survive an image, without UZH-FPV's indoor 45 degree flights
+   (their camera calibration is off, below):
+
+   | Features that survive | Stretches | msckf_x | OpenVINS | OpenVIO | visloc |
+   |---|---:|---:|---:|---:|---:|
+   | 60 to 80 % | 22 | 0.80 deg | 1.98 deg | 0.93 deg | 0.94 deg |
+   | 80 to 90 % | 42 | 0.66 deg | 1.08 deg | 0.69 deg | 2.04 deg |
+   | 90 to 95 % | 24 | 0.34 deg | 0.88 deg | 0.42 deg | 0.43 deg |
+
+   - **Yaw drift grows as features are lost,** about twofold here. Too few stretches (8) under 60 % to tell. With the 45
+     degree flights that group shows 2.77 deg, but that is mostly their calibration. No clear trend with the turn rate
+   - Scale does not follow it
+   - **The claimed yaw drift is too small in every group:** mostly 2 to 3 times (1.5 to 8 in 20 s), easy groups too. So
+     the cause is not only the fast turns. Part of it is how it is measured: ground-truth jitter raises the real drift,
+     and variance that shrinks counts as no claim
+   - Distance to the scene is not measured: the runs do not record it
+   - **UZH-FPV's indoor 45 degree flights drift one way,** ours, OpenVIO and visloc alike, OpenVINS not. The published
+     image center is the likely cause (`scripts/run_intrinsics_study.sh`). OpenVINS refines the camera while it runs. Our
+     filter with the changes it made on the other flights of the rig, ATE over the published camera, medians of 3 runs:
+
+     | Camera | Indoor 45 (6) | Indoor forward (6) | Outdoor forward (3) |
+     |---|---:|---:|---:|
+     | All of the change | 0.732x | 1.243x | 0.987x |
+     | Center only | **0.629x** | **0.934x** | **0.928x** |
+     | Opposite change | 1.783x | 1.267x | 1.099x |
+
+     Mean yaw drift per 5 s on indoor 45: +0.87 deg published, +0.20 center only, +2.06 opposite. The forward gains are
+     small and may be noise
+   - [ ] So: refine the image center in the filter, from the published one with a prior. Then see if focal length and
+     distortion add anything. Must keep EuRoC and TUM-VI level
 3. [ ] Fast turns: match to the detection image (4 levels, skipping failed ones) when the features move fast, to the
    previous image otherwise. V2_03, 64 to 76 s: 66 % of the features survive an image (median) against 3 % with the
    current tracker, 9 % with 5 levels, 44 % with OpenVIO's. Everywhere it gives 0.39x on the hard Vicon rooms but 1.24x in

@@ -74,10 +74,11 @@ flights.
   EuRoC, and all of it is still off by default.
 - **Weakest:** the fast turns of EuRoC V2_02 and V2_03, where feature tracks break.
 - **Too sure of its heading**, on all four datasets.
+- **Yaw drift grows with lost features:** in 20 s, 0.3 deg when 90 to 95 % survive an image, 0.8 deg at 60 to 80 %.
 
 **Next:**
 
-- [ ] Drift by condition (turn rate, features, speed): where does it break, and does the filter know?
+- [ ] Refine the camera's image center in the filter: UZH-FPV's published one is likely off
 - [ ] Tracker for fast turns: match to the detection image there
 - [ ] Confirm the goal: repeated OpenVINS runs, one default setting
 - [ ] Stage 4
