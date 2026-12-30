@@ -67,5 +67,15 @@ TEST(ImageCenter, FoundInSimulationWithAnHonestSigma) {
   EXPECT_GT(nees / kRuns, 0.2);
 }
 
+TEST(SimRun, CameraPositionErrorFitsItsClaim) {
+  double nees = 0.0;
+  constexpr int kRuns = 4;
+
+  for (uint64_t seed = 1; seed <= kRuns; ++seed) nees += simulate(seed).back().nees_ext_p / 3.0;
+
+  EXPECT_LT(nees / kRuns, 3.0);
+  EXPECT_GT(nees / kRuns, 0.2);
+}
+
 }  // namespace
 }  // namespace msckf::filter

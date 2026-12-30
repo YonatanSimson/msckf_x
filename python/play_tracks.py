@@ -2,7 +2,7 @@
 """Runs a tracker on a recording and plays it back with the tracks.
 
 The tracker is the adopted front end, our vendored Basalt flow with Basalt's
-shipped settings (msckf_gates.common.FRONT_END_TUMVI / FRONT_END_EUROC:
+shipped settings and KEEP_FEATURES (msckf_gates.common.FRONT_END_TUMVI / FRONT_END_EUROC:
 frame_to_frame, 40 / 50 px grid, 0.2 px forward-backward, valid-region
 mask), unless --tracker klt. Tracks are cached in <out>/<name>/ (--rerun to
 recompute), then drawn on every frame:
@@ -46,6 +46,7 @@ from msckf_gates.common import (
     euroc_images,
     fnum,
     large_data_dir,
+    options_key,
     read_csv,
     run,
     tool,
@@ -84,7 +85,7 @@ def load_tumvi(args: argparse.Namespace) -> tuple[str, list[Path], list[dict[int
     if not (root / "mav0" / args.cam).exists():
         raise SystemExit(f"{root}/mav0/{args.cam} not found (scripts/data/fetch_tumvi.sh {args.sequence})")
     camchain = args.tumvi / "kalibr_results" / "pinhole-equi-512" / "camchain-imucam-imucalib.yaml"
-    name = f"{root.name}_{args.cam}_{args.tracker}"
+    name = f"{root.name}_{args.cam}_{args.tracker}_{options_key(FRONT_END_TUMVI)}"
     d = args.out / name
     if args.rerun or not (d / "tracks.csv").exists():
         extra = FRONT_END_TUMVI if args.tracker == "basalt" else []
@@ -99,7 +100,7 @@ def load_tumvi(args: argparse.Namespace) -> tuple[str, list[Path], list[dict[int
 
 
 def load_tartanair(args: argparse.Namespace, traj: Path) -> tuple[str, list[Path], list[dict[int, Obs]]]:
-    name = "tartan_" + "_".join(traj.parts[-3:]) + f"_{args.tracker}"
+    name = "tartan_" + "_".join(traj.parts[-3:]) + f"_{args.tracker}_{options_key(FRONT_END_EUROC)}"
     d = args.out / name
     if args.rerun or not (d / "observations.csv").exists():
         extra = FRONT_END_EUROC if args.tracker == "basalt" else []

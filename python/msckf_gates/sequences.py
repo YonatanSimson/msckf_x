@@ -6,7 +6,7 @@ Snapdragon sequences with ground truth, the LaMAria shorts); nothing here
 downloads data.
 
 Tracks are tracker_eval's tracks.csv, cached in the Stage 1b gate's output
-(gate_out/stage1b_dynamic_init/tracks_<name>), so a benchmark run tracks each
+(gate_out/stage1b_dynamic_init/tracks_<name>_<front end>), so a benchmark run tracks each
 sequence once.
 """
 
@@ -14,7 +14,7 @@ from concurrent.futures import Executor, Future
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from msckf_gates.common import FRONT_END_EUROC, FRONT_END_TUMVI, REPO, gate_out, run, tool
+from msckf_gates.common import FRONT_END_EUROC, FRONT_END_TUMVI, REPO, gate_out, options_key, run, tool
 
 EUROC_MH: list[str] = ["MH_01_easy", "MH_02_easy", "MH_03_medium", "MH_04_difficult", "MH_05_difficult"]
 EUROC_VICON: list[str] = ["V1_01_easy", "V1_02_medium", "V1_03_difficult", "V2_01_easy", "V2_02_medium",
@@ -121,9 +121,16 @@ def uzh_fpv(dirs: list[Path]) -> list[Sequence]:
 
 
 def tracks_csv(seq: Sequence) -> Path:
-    """LaMAria's copies with a rectified IMU share the images, so also the tracks, of the originals."""
+    """One folder per recording and front end. LaMAria's copies with a rectified IMU share the images, so also the
+    tracks, of the originals."""
     name = seq.name.replace("lamaria_rectified_", "lamaria_")
-    return gate_out("stage1b_dynamic_init") / f"tracks_{name}" / "tracks.csv"
+    return gate_out("stage1b_dynamic_init") / f"tracks_{name}_{options_key(seq.front_end)}" / "tracks.csv"
+
+
+def grid_px(seq: Sequence) -> int:
+    """The front end's detection grid."""
+    options = list(map(str, seq.front_end))
+    return int(options[len(options) - options[::-1].index("--grid")])
 
 
 def submit_tracking(ex: Executor, sequences: list[Sequence]) -> list[Future]:

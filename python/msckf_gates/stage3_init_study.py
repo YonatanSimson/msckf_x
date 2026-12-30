@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 from msckf_gates import baselines, sequences
-from msckf_gates.common import GateReport, fnum, gate_out, large_data_dir, read_csv, run, tool
+from msckf_gates.common import FEJ_ONLY, GateReport, fnum, gate_out, large_data_dir, read_csv, run, tool
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_real import MAX_ATE_FRACTION, score_trajectory
 
@@ -41,7 +41,7 @@ NOISE: dict[str, list[str]] = {
 
 BIAS: dict[str, list[str]] = {
     "gt": ["--bias", "gt"],
-    "zero": ["--bias", "zero"],
+    "zero": ["--bias", "zero", "--gyro-bias-sigma", "0.005", "--acc-bias-sigma", "0.05"],  # as sure as a calibration
     "uncalibrated": ["--bias", "zero", "--gyro-bias-sigma", "0.1", "--acc-bias-sigma", "0.1"],
 }
 
@@ -58,7 +58,7 @@ class Variant:
 
     @property
     def options(self) -> list[str]:
-        return ["--init", self.init, *([] if self.fej else ["--no-fej"]), *([] if self.zupt else ["--no-zupt"])]
+        return ["--init", self.init, *(FEJ_ONLY if self.fej else ["--no-fej"]), *([] if self.zupt else ["--no-zupt"])]
 
 
 @dataclass(frozen=True)

@@ -21,12 +21,13 @@ Each stage must pass a metric gate, on simulation and on real data, before the n
 | 4 | Pose graph and loop closure (GTSAM iSAM2) | Not started |
 | 5 | Optional GNSS factors | Not started |
 
-**Stage 3, current results (simulation, 50 runs × 60 s, 1 px noise):**
-- **Handheld motion:** consistent, with orientation / position NEES inside the χ² band in 97 / 100 % of epochs. Final error is 4.9 cm, at 3.3 ms per image.
-- **Fast rotation:** calibration converges (0.5 mm, 0.007°, 0.014 ms), but position is inconsistent.
-- **FEJ:** the observability check passes (4 unobservable directions). FEJ still raises position NEES on fast rotation: it freezes the errors of the first seconds into the clones.
+**Stage 3, current results (simulation, 50 runs × 60 s, 1 px noise, default setting):**
+- **Handheld motion:** passes. Orientation / position NEES are inside the χ² band in 98 / 99 % of epochs. Final error 2.8 cm.
+- **Fast rotation:** 6.5 cm, but too sure of its position (mean NEES 4.2 instead of 3) and of the camera's position in the
+  IMU frame (3.7). This fails the gate.
+- **Survey cart (reported only): bad.** 39 m off after 60 s. To be investigated before stage 4.
 
-**Real data (EuRoC, 11 sequences, mono):** no divergence, ATE 1.30x OpenVINS's published numbers (geometric mean) with the zero-velocity update, from zero biases or ground-truth ones (FEJ: 1.28x / 1.33x). UZH-FPV, 16 flights: no divergence, ATE 0.35 m on average and 0.71 m at worst, with its own IMU noise (`config/uzh_fpv_imu.yaml`) instead of the published one. FEJ is off in these gated runs: with it `indoor_45_4` and TUM-VI `corridor3` diverge.
+**Real data (54 recordings of EuRoC, TUM-VI, UZH-FPV and LaMAria):** none lost, with the default setting or without FEJ.
 
 ## Progress
 
@@ -71,7 +72,7 @@ LaMAria with corrected IMU data. visloc (Basalt in Rust) gives no uncertainty. s
 flights.
 
 - **One setting of ours for all:** 50 landmarks, the candidate tracker, FEJ after 0.5 m of motion. It was chosen partly on
-  EuRoC, and all of it is still off by default.
+  EuRoC. It is the default of `msckf_run` and of the gates' front end.
 - **Weakest:** the fast turns of EuRoC V2_02 and V2_03, where feature tracks break.
 - **Too sure of its heading**, on all four datasets.
 - **Yaw drift grows with lost features:** in 20 s, 0.3 deg when 90 to 95 % survive an image, 0.8 deg at 60 to 80 %.
@@ -80,7 +81,8 @@ flights.
 
 - [x] Goal check against OpenVINS passed: ATE 0.81x on EuRoC, 0.58x on TUM-VI, 0.92x on UZH-FPV, 0.47x on LaMAria
   ([`progress.md`](docs/progress.md))
-- [ ] Make the checked setting the default
+- [x] Make the checked setting the default
+- [ ] Why the simulated cart drifts so far
 - [ ] Stage 4
 
 Every sequence: [`results.md`](docs/results.md). Caveats and the full to-do list: [`progress.md`](docs/progress.md).

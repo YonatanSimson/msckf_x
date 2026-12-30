@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from msckf_gates import sequences
-from msckf_gates.common import GateReport, gate_out, read_csv
+from msckf_gates.common import FEJ_ONLY, GateReport, gate_out, read_csv
 from msckf_gates.comparison import TABLE_NOTE, Comparison, System, clear_run, common_span_row
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_noise_study import PRESENT, Setting, dataset_sequences, run_setting, study_parser
@@ -68,7 +68,7 @@ def main() -> int:
     ap.add_argument("--out", default="stage3_delay_study", help="gate_out subdirectory")
     args = ap.parse_args()
     out, delays = gate_out(args.out), [0.0, *args.delays]
-    options = [] if args.fej else ["--no-fej"]
+    options = [*FEJ_ONLY] if args.fej else ["--no-fej"]
     seqs = [s for name in args.datasets for s in dataset_sequences(name)]
     systems = [System(label_of(d), out, f"_{label_of(d)}") for d in delays]
     with ThreadPoolExecutor(args.workers) as ex:

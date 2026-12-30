@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from msckf_gates import stage3_tracker_study as study
+from msckf_gates.common import FEJ_ONLY
 from msckf_gates.stage3_repeat_study import Repeats
 
 
@@ -13,6 +14,13 @@ class TrackerStudyTest(unittest.TestCase):
 
         self.assertEqual(setting.options[-2:], ("--tracks", "out/tracks/klt/{sequence}/tracks.csv"))
         self.assertIn("--landmarks", setting.options)
+
+    def test_modes_with_fej_do_not_depend_on_the_defaults_of_the_filter(self) -> None:
+        with_fej = [options for options in study.MODES.values() if "--no-fej" not in options]
+
+        for options in [*with_fej, FEJ_ONLY]:
+            for pinned in ("--landmarks", "--settled-velocity-sigma", "--settled-travel"):
+                self.assertIn(pinned, options)
 
     def test_ratio_is_to_the_reference_of_the_mode(self) -> None:
         ates = {"today": 0.4, "fej": 0.2, "landmarks": 0.1}

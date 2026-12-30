@@ -1,9 +1,9 @@
 // Runs the MSCKF on simulated scenarios, Monte Carlo over IMU noise, pixel
 // noise and the initial error (plan, Stage 3 metrics: consistency, calibration
 // convergence). Every run shares the trajectory (scenario seed 1); run r uses
-// noise seed r.
+// noise seed r, from --first-run (default 1) on, so that parts of a set can run at the same time.
 //
-//   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car] [--runs N] [--duration S]
+//   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car] [--runs N] [--first-run R] [--duration S]
 //                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N]
 //                  [--landmarks N] [--landmark-drift PX] [--settled-velocity-sigma MPS] [--pixel-noise PX]
 //                  [--settled-travel M] [--image-center-sigma PX] [--pixel-walk PX] [--zupt-shake PX]
@@ -14,7 +14,7 @@
 // Output: epochs.csv, one row per run and image: true speed, errors of the newest clone
 // (rotation in deg, position in m), velocity error (m/s), pose / orientation /
 // position / velocity NEES, calibration errors, observations in the image,
-// update statistics and time, image center error (px) and its NEES. --image-center-sigma
+// update statistics and time, image center error (px) and its NEES, NEES of the camera's position. --image-center-sigma
 // moves each run's true center by a draw with this sigma and lets the filter estimate it. With --depth-stats, depth.csv: log(estimated /
 // true depth) of every used feature.
 // The Stage 3 gate (python/msckf_gates/stage3_sim.py) computes the metrics.
@@ -41,7 +41,7 @@ struct Args {
   double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
   std::string scenario = "handheld", out = "msckf_sim_out";
   double landmark_drift_px = 0.0;  // that the filter expects
-  int runs = 20, clones = 11, landmarks = 0;
+  int runs = 20, first_run = 1, clones = 11, landmarks = 0;
   double pixel_walk = 0.0;  // tracking drift per image, which the filter does not know of
   double duration = 60.0, pixel_noise = -1.0, min_parallax_deg = filter::UpdateOptions{}.min_parallax_deg;
   double filter_noise_scale = 1.0;  // filter's pixel sigma / simulated
@@ -73,14 +73,14 @@ int run(const Args& a) {
   std::ofstream csv(fs::path(a.out) / "epochs.csv");
   csv << "run,t,speed_mps,rot_err_deg,pos_err_m,pos_err_z_m,vel_err_mps,nees_pose,nees_ori,nees_pos,nees_vel,"
          "nees_bg,nees_ba,ext_rot_err_deg,ext_pos_err_m,td_err_ms,observations,features,used,"
-         "rejected_triangulation,rejected_chi2,rows,nis,time_ms,center_err_px,center_nees\n"
+         "rejected_triangulation,rejected_chi2,rows,nis,time_ms,center_err_px,center_nees,nees_ext_pos\n"
       << std::setprecision(10);
   std::ofstream depth_csv;
   if (a.depth_stats) {
     depth_csv.open(fs::path(a.out) / "depth.csv");
     depth_csv << "run,t,depth_log_ratio\n";
   }
-  for (int r = 1; r <= a.runs; ++r) {
+  for (int r = a.first_run; r < a.first_run + a.runs; ++r) {
     SimConfig c = defaultSimConfig(scenario);
     c.duration = a.duration + 2.0;
     c.seed = static_cast<uint64_t>(r);
@@ -124,7 +124,7 @@ int run(const Args& a) {
           << ',' << e.ext_p_err.norm() << ',' << e.td_err * 1e3 << ',' << e.observations << ',' << e.update.features << ','
           << e.update.used << ',' << e.update.rejected_triangulation << ',' << e.update.rejected_chi2 << ','
           << e.update.rows << ',' << e.update.nis << ',' << e.time_ms << ',' << e.center_err.norm()
-          << ',' << e.center_nees << '\n';
+          << ',' << e.center_nees << ',' << e.nees_ext_p << '\n';
     }
     if (!epochs.empty()) {
       const auto& l = epochs.back();
@@ -149,6 +149,7 @@ int main(int argc, char** argv) {
       };
       if (arg == "--scenario") a.scenario = next();
       else if (arg == "--runs") a.runs = std::stoi(next());
+      else if (arg == "--first-run") a.first_run = std::stoi(next());
       else if (arg == "--duration") a.duration = std::stod(next());
       else if (arg == "--clones") a.clones = std::stoi(next());
       else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());

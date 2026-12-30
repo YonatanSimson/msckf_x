@@ -15,44 +15,47 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from msckf_gates import openvio_tracks, sequences
-from msckf_gates.common import GateReport, gate_out, run, tool
-from msckf_gates.sequences import Sequence
+from msckf_gates.common import DEFAULT_FILTER, KEEP_FEATURES, GateReport, basalt_flow_args, gate_out, run, tool
+from msckf_gates.sequences import Sequence, grid_px
 from msckf_gates.stage3_noise_study import Setting, dataset_sequences, geometric_mean
 from msckf_gates.stage3_repeat_study import Table, ate_table, run_table
 
 HARD_VICON = ["V1_01", "V1_03", "V2_02", "V2_03"]  # the first is the control
 REFERENCE = "ours"
 KLT = ("--tracker", "klt", "--mask-valid")
+NO_WAIT = ("--settled-travel", "0")
 SKIP, BACK = ("--skip-failed-levels",), ("--backward-from-start",)
 PATCH, EPIPOLAR = ("--basalt-type", "patch"), ("--epipolar-px", "1")
-CANDIDATE = (*SKIP, "--levels", "4", *BACK, *EPIPOLAR)
-OURS: dict[str, tuple[str, ...]] = {  # tracker_eval options after the sequence's own; the last of a repeated one counts
-    REFERENCE: (),
-    "ours_fb0.3": ("--fb-dist2", "0.09"),
-    "ours_fb0.5": ("--fb-dist2", "0.25"),
-    "ours_fb1.0": ("--fb-dist2", "1.0"),
-    "ours_dense": ("--grid", "40"),
-    "ours_fb0.5_dense": ("--fb-dist2", "0.25", "--grid", "40"),
-    "ours_fb1.0_dense": ("--fb-dist2", "1.0", "--grid", "40"),
-    "ours_it20": ("--iterations", "20"),
-    "ours_lv4": ("--levels", "4"),
-    "ours_lv5": ("--levels", "5"),
-    "ours_it20_lv4": ("--iterations", "20", "--levels", "4"),
-    "ours_skip": SKIP,
-    "ours_skip_lv4": (*SKIP, "--levels", "4"),
-    "ours_skip_lv5": (*SKIP, "--levels", "5"),
-    "ours_back": BACK,
-    "ours_skip_lv4_back": (*SKIP, "--levels", "4", *BACK),
-    "ours_patch": PATCH,
-    "ours_patch_skip_lv4_back": (*PATCH, *SKIP, "--levels", "4", *BACK),
-    "ours_patch_epi": (*PATCH, *EPIPOLAR),
-    "ours_patch_skip_lv4": (*PATCH, *SKIP, "--levels", "4"),
-    "ours_patch_skip_lv4_epi": (*PATCH, *SKIP, "--levels", "4", *EPIPOLAR),
-    "ours_skip_lv4_back_epi": CANDIDATE,
-    "klt": KLT,
-    "klt_no_ransac": (*KLT, "--no-ransac"),
-    "klt_20px": (*KLT, "--min-distance", "20"),
-}
+CANDIDATE = tuple(KEEP_FEATURES)  # adopted
+OURS: dict[str, tuple[str, ...]] = (
+    {  # tracker_eval options after Basalt's (basalt_flow_args); the last of a repeated one counts
+        REFERENCE: (),
+        "ours_fb0.3": ("--fb-dist2", "0.09"),
+        "ours_fb0.5": ("--fb-dist2", "0.25"),
+        "ours_fb1.0": ("--fb-dist2", "1.0"),
+        "ours_dense": ("--grid", "40"),
+        "ours_fb0.5_dense": ("--fb-dist2", "0.25", "--grid", "40"),
+        "ours_fb1.0_dense": ("--fb-dist2", "1.0", "--grid", "40"),
+        "ours_it20": ("--iterations", "20"),
+        "ours_lv4": ("--levels", "4"),
+        "ours_lv5": ("--levels", "5"),
+        "ours_it20_lv4": ("--iterations", "20", "--levels", "4"),
+        "ours_skip": SKIP,
+        "ours_skip_lv4": (*SKIP, "--levels", "4"),
+        "ours_skip_lv5": (*SKIP, "--levels", "5"),
+        "ours_back": BACK,
+        "ours_skip_lv4_back": (*SKIP, "--levels", "4", *BACK),
+        "ours_patch": PATCH,
+        "ours_patch_skip_lv4_back": (*PATCH, *SKIP, "--levels", "4", *BACK),
+        "ours_patch_epi": (*PATCH, *EPIPOLAR),
+        "ours_patch_skip_lv4": (*PATCH, *SKIP, "--levels", "4"),
+        "ours_patch_skip_lv4_epi": (*PATCH, *SKIP, "--levels", "4", *EPIPOLAR),
+        "ours_skip_lv4_back_epi": CANDIDATE,
+        "klt": KLT,
+        "klt_no_ransac": (*KLT, "--no-ransac"),
+        "klt_20px": (*KLT, "--min-distance", "20"),
+    }
+)
 NO_REFINDING = openvio_tracks.VERSIONS["klt"]
 OPENVIO: dict[str, tuple[str, ...]] = {
     "openvio": NO_REFINDING,
@@ -63,24 +66,25 @@ OPENVIO: dict[str, tuple[str, ...]] = {
     "openvio_135": (*NO_REFINDING, "feature_tracker.max_features=135", "initializer.max_features=135"),
 }
 SETTLED = ("--settled-velocity-sigma", "0.2")
+LANDMARKS = (*SETTLED, *NO_WAIT, "--landmarks", "50")
 MODES: dict[str, tuple[str, ...]] = {
     "today": ("--no-fej",),
-    "fej": SETTLED,
-    "landmarks": (*SETTLED, "--landmarks", "50"),
+    "fej": (*SETTLED, *NO_WAIT, "--landmarks", "0"),
+    "landmarks": LANDMARKS,
     **{f"landmarks_travel{m}": (*SETTLED, "--landmarks", "50", "--settled-travel", m) for m in ("0.5", "1", "2")},
     "landmarks_travel0.5_center3": (
-        *(*SETTLED, "--landmarks", "50", "--settled-travel", "0.5"),
+        *DEFAULT_FILTER,
         *("--image-center-sigma", "3"),
     ),
-    "landmarks_drift0.25": (*SETTLED, "--landmarks", "50", "--landmark-drift", "0.25"),
-    "landmarks_drift0.5": (*SETTLED, "--landmarks", "50", "--landmark-drift", "0.5"),
-    "landmarks_drift1": (*SETTLED, "--landmarks", "50", "--landmark-drift", "1"),
+    "landmarks_drift0.25": (*LANDMARKS, "--landmark-drift", "0.25"),
+    "landmarks_drift0.5": (*LANDMARKS, "--landmark-drift", "0.5"),
+    "landmarks_drift1": (*LANDMARKS, "--landmark-drift", "1"),
     "landmarks_drift0.5_1px": (
-        *(*SETTLED, "--landmarks", "50", "--landmark-drift", "0.5"),
+        *(*LANDMARKS, "--landmark-drift", "0.5"),
         *("--filter-pixel-sigma", "1"),
     ),
-    "landmarks_1px": (*SETTLED, "--landmarks", "50", "--filter-pixel-sigma", "1"),
-    "landmarks_x2_1px": (*SETTLED, "--landmarks", "50", "--filter-pixel-sigma", "1", "--filter-imu-noise-scale", "2"),
+    "landmarks_1px": (*LANDMARKS, "--filter-pixel-sigma", "1"),
+    "landmarks_x2_1px": (*LANDMARKS, "--filter-pixel-sigma", "1", "--filter-imu-noise-scale", "2"),
 }
 
 
@@ -97,7 +101,15 @@ def make_tracks(seq: Sequence, variant: str, out: Path) -> None:
         openvio_tracks.export_with(seq, OPENVIO[variant], tracks)
         return
     partial = tracks.parent / "partial"
-    command = [tool("tracker_eval"), "tracks", *seq.cam, *seq.front_end, *OURS[variant], "--out", partial]
+    command = [
+        tool("tracker_eval"),
+        "tracks",
+        *seq.cam,
+        *basalt_flow_args(grid_px(seq)),
+        *OURS[variant],
+        "--out",
+        partial,
+    ]
     run(command, log=tracks.parent / "run.log")
     (partial / "tracks.csv").rename(tracks)
 

@@ -20,7 +20,12 @@ systems. ATE over OpenVINS, geometric mean of medians:
 - **OpenVINS is better on** all six indoor 45 degree flights of UZH-FPV (1.25x to 1.79x) and on V2_03 (1.75x)
 - **One correction after the first run:** OpenVINS's config advises another start threshold for TUM-VI room6, which we had
   not set, so it never started there. With it, room6 counts: TUM-VI went from 0.617x (10 recordings) to 0.582x (11)
-- Every recording: [`results.md`](results.md#goal-check). The candidate setting is still not the default
+- Every recording: [`results.md`](results.md#goal-check). The checked setting is now the default: of
+  `msckf_run` (50 landmarks, FEJ after 0.5 m, bias sigma 0.1 around zero biases) and of the gates' front end
+  (`KEEP_FEATURES` in `python/msckf_gates/common.py`). `--no-fej` also turns the landmarks off
+- Studies on recordings without known biases give other numbers than before 2026-12-30: the wider bias sigma changes the
+  start (UZH-FPV indoor_45_12: 0.361 to 0.331 m with nothing else changed). Compare new runs with new runs
+- `tracker_eval` alone, the C++ library's options and the simulation keep their old defaults
 
 ## Results
 
@@ -45,8 +50,7 @@ sequences both finished, count in brackets. Ours is the median of 3 varied runs,
   run is not known. (Corrected: the 1.07x given here before came from an MH_04 run that stopped after 113 of 1615 poses.)
 - **OpenVIO's lead on TUM-VI depends on the run.** One run gives 1.11x; a review with the median of 5 runs gives 1.00x
   (EuRoC 1.12x). Not yet in the comparison script. With so few sequences neither gap is statistically firm.
-- Landmarks are off by default: `msckf_run --landmarks 50 --settled-velocity-sigma 0.2`. An image takes
-  7 ms (V1_02) to 11 ms (MH_05) on an idle machine.
+- With landmarks an image takes 7 ms (V1_02) to 11 ms (MH_05) on an idle machine.
 - On EuRoC ours starts from ground-truth biases as prior and visloc from calibration biases. The others have none. It
   does not matter for ours: from zero biases it is at 0.96x OpenVINS, 0.98x sqrtVINS, 1.11x OpenVIO and 1.04x visloc.
 - sqrtVINS lost LaMAria R_01, and R_06 with the corrected IMU. On LaMAria landmarks help some recordings
@@ -54,7 +58,7 @@ sequences both finished, count in brackets. Ours is the median of 3 varied runs,
 - Corrected LaMAria against OpenVIO is close: ours is better on 7 of 13. visloc lost R_10, but beats ours on the two
   longest, R_12 and R_13. Our noise setting there (x2, 1 px) was chosen on the same 13 recordings.
   OpenVINS and sqrtVINS ship no LaMAria config: they ran their EuRoC settings with the datasheet IMU noise.
-- "Ours, default" has no landmarks, no settled-velocity option and, except on LaMAria, no FEJ.
+- "Ours, default" is the default before 2026-12-30: no landmarks, no settled-velocity option and, except on LaMAria, no FEJ.
 - The table is without `--settled-travel`, which came later.
 - Weak spots with landmarks: V1_03, V2_02 and V2_03 (about 2x OpenVINS) and TUM-VI corridor2 (4x).
 
@@ -101,13 +105,26 @@ than half of its lost features again.
 - [x] Window of 20 images and 150 landmarks: 0.92x on EuRoC, 1.00x on TUM-VI, 0.99x on UZH-FPV, but 43 ms per image on
   MH_05 instead of 11. 11 images and 50 landmarks stay
 - [x] Tracker options that lose fewer features (with landmarks), ATE over that of the current tracker: 0.88x on EuRoC,
-  0.87x on TUM-VI, 1.05x on UZH-FPV. Level with OpenVIO on the first two. Off by default
-- [ ] Decide on them as default: rotation and UZH-FPV's 45 degree flights (1.17x) get worse. LaMAria is not run
+  0.87x on TUM-VI, 1.05x on UZH-FPV. Level with OpenVIO on the first two
+- [x] They are the default since 2026-12-30: rotation and UZH-FPV's 45 degree flights (1.17x) get worse
 - [ ] Find why landmarks make the filter overconfident (yaw NEES 0.8 to 4.6 on EuRoC). `--landmark-drift` widens the
   uncertainty but costs accuracy (1.10x)
 - [x] Review the tracker study, track quality and comparison code
-- [ ] Decide if landmarks become the default
-- [ ] Simulation gate: still fails
+- [x] Landmarks are the default since 2026-12-30
+- [ ] Simulation gate: fails on fast rotation only. Since 2026-12-30 it tests the default setting, and the camera's position
+  in the IMU frame against the filter's own claim instead of 1 mm (50 runs of 60 s, NEES of 3 dof, so 3 is right):
+
+  | | Position error, before to now | Position NEES | Camera position NEES |
+  |---|---:|---:|---:|
+  | Handheld | 4.8 to **2.8 cm** | 3.3 | 2.9 |
+  | Fast rotation | 8.0 to **6.5 cm** | **4.2, fails** (6.5 before) | **3.7, fails** (4.4 before) |
+  | Survey cart, reported only | 557 to 39 m (no FEJ: 24 m) | 1186 | 9.2 |
+
+- [ ] **The simulated survey cart, before stage 4.** No setting works. Real carts are the target, so check the simulation
+  against the recorded cart too. With the default setting the camera position gets worse there, 18 to 24 mm
+- [ ] TUM-VI corridor2 and UZH-FPV indoor_45_9: 3.8x and 2.9x worse than with the old gated setting (one run each). Without
+  FEJ and landmarks but with the new tracker and biases, corridor2 is 2.9x worse too, so there it is mostly not the
+  landmarks. On indoor_45_9 it mostly is (2.4x in the same benchmark)
 
 **With the candidate tracker** `--settled-travel 0.5` gives 0.865x on EuRoC, 0.883x on TUM-VI and 1.072x on UZH-FPV (ATE
 over the current tracker without the wait; 0.877x, 0.873x and 1.048x without the wait). Against the other systems, with
@@ -121,7 +138,7 @@ support is in.
 
 1. [x] FEJ and landmarks wait for real motion after a rest (`--settled-travel 0.5`, m; at most 10 s without the
    zero-velocity update). ATE 0.965x on EuRoC (V1_03 0.150 to 0.105 m, the others level on average), 1.009x on UZH-FPV, 0.996x on TUM-VI. The yaw NEES falls
-   on all three. Off by default; recommended with landmarks
+   on all three. The default since 2026-12-30
 2. [x] Drift by condition (`scripts/run_conditions.sh`, EuRoC, TUM-VI, UZH-FPV; RMS over stretches all systems have).
    Yaw drift in 20 s, by the share of our features that survive an image, without UZH-FPV's indoor 45 degree flights
    (their camera calibration is off, below):

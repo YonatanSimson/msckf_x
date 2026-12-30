@@ -1,6 +1,6 @@
 """Stage 3 goal check: is msckf_x equal to or better than OpenVINS? The rule is in msckf_gates.goal_rule.
 
-msckf_x runs with one setting on every recording: 50 landmarks, FEJ after 0.5 m of motion, the candidate tracker, no
+msckf_x runs with its defaults on every recording: 50 landmarks, FEJ after 0.5 m of motion, the adopted front end, no
 prior knowledge of the IMU biases. Only the IMU and pixel noise differ between datasets, as OpenVINS's configs do.
 OpenVINS runs as a binary with its own configs (msckf_gates.stage3_baselines).
 
@@ -27,7 +27,7 @@ from queue import Queue
 
 import numpy as np
 
-from msckf_gates.common import GateReport, gate_out, read_csv, run, tool
+from msckf_gates.common import GateReport, gate_out, options_key, read_csv, run, tool
 from msckf_gates.comparison import UZH_SUFFIX, ate_of, cell, clear_run, stamped_poses
 from msckf_gates.drift import Drift, drift_of_run
 from msckf_gates.goal_rule import (
@@ -43,18 +43,16 @@ from msckf_gates.goal_rule import (
     verdict,
 )
 from msckf_gates.openvins_config import option, scale_imu_noise, set_options
-from msckf_gates.sequences import Sequence
+from msckf_gates.sequences import Sequence, grid_px
 from msckf_gates.stage3_baselines import SYSTEMS, config_arg, euroc_dir, non_commercial, run_config
 from msckf_gates.stage3_noise_study import Setting, dataset_sequences, run_setting
 from msckf_gates.stage3_repeat_study import varied
-from msckf_gates.stage3_tracker_study import CANDIDATE, MODES
 from start_metrics import covered, read_euroc_poses
 from time_offset import time_offset
 
 DATASETS = tuple(RECORDINGS)
 OURS, OPENVINS = "msckf_x", "openvins"
-UNKNOWN_BIASES = ("--bias", "zero", "--gyro-bias-sigma", "0.1", "--acc-bias-sigma", "0.1")  # rad/s, m/s^2
-FILTER = (*MODES["landmarks_travel0.5"], *UNKNOWN_BIASES)
+FILTER = ("--bias", "zero")  # the rest is msckf_run's default
 FIRST_PORT = 11461  # of the ROS masters; other studies use others
 
 
@@ -73,17 +71,12 @@ RunFolder = Callable[[Sequence, Repeat, Path], Path]
 REPEATS = (Repeat(1.0, 0, 1.0), Repeat(0.9, -2, 1.05), Repeat(1.1, 2, 0.95))
 
 
-def grid_px(seq: Sequence) -> int:
-    options = list(map(str, seq.front_end))
-    return int(options[len(options) - options[::-1].index("--grid")])
-
-
 def make_tracks(seq: Sequence, repeat: Repeat, out: Path) -> Path:
     grid = grid_px(seq) + repeat.grid_step_px
-    folder = out / "tracks" / f"{seq.name}_grid{grid}"
+    folder = out / "tracks" / f"{seq.name}_grid{grid}_{options_key(seq.front_end)}"
     if not (folder / "tracks.csv").exists():
         partial = folder / "partial"
-        run([tool("tracker_eval"), "tracks", *seq.cam, *seq.front_end, *CANDIDATE, "--grid", grid, "--out", partial],
+        run([tool("tracker_eval"), "tracks", *seq.cam, *seq.front_end, "--grid", grid, "--out", partial],
             log=folder / "run.log")  # fmt: skip
         (partial / "tracks.csv").rename(folder / "tracks.csv")
     return folder / "tracks.csv"

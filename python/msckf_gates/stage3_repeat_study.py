@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from msckf_gates import sequences
-from msckf_gates.common import GateReport, fnum, gate_out, read_csv
+from msckf_gates.common import FEJ_ONLY, GateReport, fnum, gate_out, read_csv
 from msckf_gates.comparison import ate_of, cell
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_noise_study import Result, Setting, dataset_sequences, geometric_mean, run_setting
@@ -36,7 +36,7 @@ from msckf_gates.stage3_noise_study import Result, Setting, dataset_sequences, g
 VARIATIONS: tuple[float, ...] = (1.0, 0.9, 1.1)  # of the filter's IMU noise
 FILTER_SCALE, INIT_SCALE = "--filter-imu-noise-scale", "--imu-noise-scale"
 NO_FEJ = Setting("no_fej", ("--no-fej",))
-FEJ = Setting("fej", ())
+FEJ = Setting("fej", FEJ_ONLY)
 
 
 @dataclass(frozen=True)

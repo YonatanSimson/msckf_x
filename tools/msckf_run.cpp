@@ -15,22 +15,25 @@
 // Biases: zero, or with --bias gt EuRoC's ground-truth biases at the start
 // (the initializer's "prior calibration"; the filter estimates them after).
 // --gyro-bias-sigma, --acc-bias-sigma: how far off those priors may be; the
-// default is a prior calibration's, too tight for zero biases on an
-// uncalibrated IMU (EuRoC's gyro bias is 0.08 rad/s).
+// default is 0.1 rad/s and 0.1 m/s^2 with --bias zero, wide enough for an uncalibrated IMU (EuRoC's gyro bias is
+// 0.08 rad/s), and a prior calibration's otherwise.
 // --in-place: a device held in place but turning is a start, too; by default it waits until the device
 // stands still or moves, because without parallax the filter drifts on the IMU alone.
 // With --init gt (diagnosis) the filter starts at EuRoC's ground-truth state
 // nearest after the time the initialization reached; run.csv then still has the
 // initialization's own errors. --filter-* give the filter its own noise; the
 // default is the initialization's.
-// --landmarks N: keep up to N long-lived landmarks in the state (needs FEJ; default none).
+// --landmarks N: keep up to N long-lived landmarks in the state (default 50, and none with --no-fej: without FEJ they
+// make the filter too sure of its yaw. Giving both is for diagnosis).
 // --landmark-drift: tracking drift of the landmarks the filter expects, px per image (default 0).
-// --settled-velocity-sigma: FEJ and landmarks wait until the velocity is known this well (default: no wait).
-// --settled-travel: they also wait until the motion since the start or the last stop spanned this much, m (default 0),
+// --settled-velocity-sigma: FEJ and landmarks wait until the velocity is known this well (default 0.2 m/s; inf: no wait).
+// --settled-travel: they also wait until the motion since the start or the last stop spanned this much, m (default 0.5),
 // or for 10 s without the zero-velocity update.
 // --image-center-sigma: estimate the image center (cx, cy) too, this far from the calibration's at one sigma, px
 // (default 0: not estimated). The initialization keeps the calibration's center. On real data the claimed sigma is far
 // too small: do not read the estimate as a calibration.
+// The defaults are the setting that passed the goal check (python/msckf_gates/stage3_goal_check.py), without the
+// noise, which each dataset has to give.
 // The extrinsic and time offset start at the calibration (Kalibr's timeshift_cam_imu,
 // when the camchain or sensor.yaml has it) and are estimated.
 //
@@ -74,15 +77,16 @@ struct Args {
   std::string euroc, cam = "cam0", camchain, tracks, imu_yaml, gt;
   double min_baseline_m = filter::UpdateOptions{}.min_baseline_m;
   double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
-  double settled_velocity_sigma = filter::MsckfOptions{}.settled_velocity_sigma;
-  double settled_travel_m = filter::MsckfOptions{}.settled_travel_m;
+  double settled_velocity_sigma = 0.2;  // m/s
+  double settled_travel_m = 0.5;
   double image_center_sigma = filter::StateOptions{}.image_center_sigma;
   std::string bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
-  std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // rad/s, m/s^2; default: the initialization config's
+  std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // default: kUnknownBiasSigma or the config's
   double landmark_drift_px = filter::LandmarkOptions{}.drift_px;
-  int clones = filter::MsckfOptions{}.max_clones, landmarks = filter::LandmarkOptions{}.max_landmarks;
+  int clones = filter::MsckfOptions{}.max_clones;
+  std::optional<int> landmarks;  // default: kLandmarks with FEJ, else none
   bool fej = true, zupt = true, in_place = false;
 };
 
@@ -99,6 +103,8 @@ struct Initialization {
   std::string kind;  // static, in_place, linear, dynamic
 };
 
+constexpr int kLandmarks = 50;
+constexpr double kUnknownBiasSigma = 0.1;  // rad/s and m/s^2, around zero biases
 constexpr double kRetryStep = 0.5;   // s between initialization attempts
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 const eval::TrajectoryNeesSample kNoNees{{kNaN, kNaN, kNaN}, {kNaN, kNaN, kNaN, kNaN}};  // no ground truth
@@ -157,6 +163,15 @@ std::string initKind(const DynamicInitResult& r) {
   return r.in_place ? "in_place" : r.is_static ? "static" : r.linear_only ? "linear" : "dynamic";
 }
 
+/// Sets how far the biases may be from the prior: the given sigmas, else wide ones for zero biases.
+void setBiasSigmas(const Args& a, DynamicInitConfig* cfg) {
+  const auto sigma = [&](const std::optional<double>& given) {
+    return given || a.bias != "zero" ? given : std::optional<double>(kUnknownBiasSigma);
+  };
+  if (const auto gyro = sigma(a.gyro_bias_sigma)) cfg->refinement.gyro_bias_sigma = *gyro;
+  if (const auto acc = sigma(a.acc_bias_sigma)) cfg->refinement.acc_bias_sigma = cfg->static_init.acc_bias_sigma = *acc;
+}
+
 // The first successful initialization from the start, one attempt every kRetryStep.
 Initialization initialize(const Sequence& s, const Args& a) {
   const std::vector<InitFrame> frames = initFrames(s);
@@ -165,8 +180,7 @@ Initialization initialize(const Sequence& s, const Args& a) {
   cfg.pixels_per_radian = pixels_per_radian;
   cfg.try_in_place = a.in_place;
   cfg.refinement.bearing_sigma = a.pixel_sigma / pixels_per_radian;
-  if (a.gyro_bias_sigma) cfg.refinement.gyro_bias_sigma = *a.gyro_bias_sigma;
-  if (a.acc_bias_sigma) cfg.refinement.acc_bias_sigma = cfg.static_init.acc_bias_sigma = *a.acc_bias_sigma;
+  setBiasSigmas(a, &cfg);
   const double t_end = std::min(frames.back().t, s.imu.back().t) - cfg.max_window;
   for (double t0 = std::max(frames.front().t, s.imu.front().t) + 0.5; t0 < t_end; t0 += kRetryStep) {
     const auto [bg, ba] = biasPrior(a.bias, s.truth, t0);
@@ -181,7 +195,7 @@ filter::MsckfOptions filterOptions(const Sequence& s, const Args& a) {
   filter::MsckfOptions options;
   options.noise = scaled(s.noise, a.filter_imu_noise_scale.value_or(a.imu_noise_scale));
   options.max_clones = a.clones;
-  options.landmarks.max_landmarks = a.landmarks;
+  options.landmarks.max_landmarks = a.landmarks.value_or(a.fej ? kLandmarks : 0);
   options.landmarks.drift_px = a.landmark_drift_px;
   options.settled_velocity_sigma = a.settled_velocity_sigma;
   options.settled_travel_m = a.settled_travel_m;

@@ -97,6 +97,9 @@ std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraMo
     e.nees_ba = dba.dot(s.P.block<3, 3>(kBa, kBa).ldlt().solve(dba));
     e.ext_theta_err = (s.R_IC.inverse() * sc.R_IC).log();
     e.ext_p_err = sc.p_IC - s.p_IC;
+    if (const int x = s.extrinsicIndex(); x >= 0) {
+      e.nees_ext_p = e.ext_p_err.dot(s.P.block<3, 3>(x + 3, x + 3).ldlt().solve(e.ext_p_err));
+    }
     e.td_err = sc.time_offset - s.t_d;
     e.center_err = center - s.image_center_offset;
     if (const int c = s.imageCenterIndex(); c >= 0) {

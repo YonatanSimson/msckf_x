@@ -13,8 +13,8 @@ Needs tools/openvio_tracks (see its CMakeLists.txt), built in the build folder.
 
   python -m msckf_gates.openvio_tracks [--sequences V1_03 V2_03] [--workers 8]
   python -m msckf_gates.stage3_repeat_study --datasets euroc \\
-      --setting "ours=--landmarks 50 --settled-velocity-sigma 0.2" \\
-      --setting "klt=--landmarks 50 --settled-velocity-sigma 0.2 \\
+      --setting "ours=--bias zero" \\
+      --setting "klt=--bias zero \\
                  --tracks ../gate_out/openvio_tracks/klt/{sequence}/tracks.csv"
 """
 

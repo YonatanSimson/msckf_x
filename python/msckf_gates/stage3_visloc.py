@@ -19,7 +19,7 @@ a tighter gyroscope bias), as its LaMAria docs advise; they publish no single-ca
 
 The ratios are indicative on EuRoC: each system is scored over the span it ran,
 and stage3_baselines starts OpenVINS 15-40 s late on the Machine Hall. visloc
-uses fixed calibration biases, msckf_x ground-truth biases as its prior.
+uses fixed calibration biases, the others start without knowing them.
 
 Needs the visloc-rs clone in $MSCKF_VISLOC (default ~/work/visloc-rs), built:
 
@@ -205,7 +205,11 @@ def run_and_score(seq: Sequence, out: Path, args: argparse.Namespace) -> Scores 
 
 
 def comparison(seqs: list[Sequence], scores: dict[str, Scores], args: argparse.Namespace) -> Comparison:
-    others = [System("OpenVINS", args.baselines / "openvins"), System("msckf_x no FEJ", args.msckf, "_nofej")]
+    others = [
+        System("OpenVINS", args.baselines / "openvins"),
+        System("msckf_x", args.msckf, "_fej"),
+        System("msckf_x no FEJ", args.msckf, "_nofej"),
+    ]
     headers = ["visloc docs, SE(3)", "visloc here, SE(3)", "visloc, pos+yaw", *(f"{o.label}, pos+yaw" for o in others)]
     rows = []
     for s in seqs:

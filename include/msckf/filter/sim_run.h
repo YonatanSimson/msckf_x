@@ -38,6 +38,7 @@ struct SimEpoch {
   double nees_bg = 0.0, nees_ba = 0.0;  // gyro / accelerometer bias, 3 dof each
   Eigen::Vector3d ext_theta_err = Eigen::Vector3d::Zero();  // Log(R_IC_est^T R_IC_true)
   Eigen::Vector3d ext_p_err = Eigen::Vector3d::Zero();
+  double nees_ext_p = 0.0;  // of ext_p_err, 3 dof; 0 when the extrinsic is not estimated
   double td_err = 0.0;
   Eigen::Vector2d center_err = Eigen::Vector2d::Zero();  // image center, px
   double center_nees = 0.0;                              // 2 dof; 0 when it is not estimated

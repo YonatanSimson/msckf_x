@@ -2,8 +2,8 @@
 SLAM landmarks and a landmark tracker, run unmodified on our sequences.
 
 - How do the systems compare? ATE after our position + yaw alignment next to
-  OpenVINS (stage3_baselines), visloc (stage3_visloc) and msckf_x without FEJ
-  (stage3_real). The ratios use the time all four cover: OpenVIO writes poses
+  OpenVINS (stage3_baselines), visloc (stage3_visloc) and msckf_x with its
+  defaults and without FEJ (stage3_real). The ratios use the time all cover: OpenVIO writes poses
   only once it has initialized, OpenVINS starts late on the Machine Hall.
 - Do its published numbers hold here? Its paper (arXiv 2610.41671, Tables II
   and IV, monocular, SE(3) alignment) reports medians of 3 to 5 runs with
@@ -12,9 +12,8 @@ SLAM landmarks and a landmark tracker, run unmodified on our sequences.
   from the median a lot and is not checked against it.
 
 EuRoC and TUM-VI run with OpenVIO's own configs. UZH-FPV and LaMAria have no
-published result and no config; msckf_gates.openvio_data derives them, untuned. EuRoC is
-not a level field: msckf_x has ground-truth biases as its prior, visloc fixed
-calibration biases, OpenVIO and OpenVINS none.
+published result and no config; msckf_gates.openvio_data derives them, untuned. visloc
+has fixed calibration biases on EuRoC, the others start without knowing them.
 
 --set section.key=value overrides an OpenVIO option in every run, for example
 --set estimator.max_landmarks=0; use another --out for it.
@@ -185,6 +184,7 @@ def compared_systems(args: argparse.Namespace) -> list[System]:
         System("OpenVIO", gate_out(args.out)),
         System("OpenVINS", args.baselines / "openvins"),
         System("visloc", args.visloc, trajectory="trajectory.tum"),
+        System("msckf_x", args.msckf, "_fej"),
         System("msckf_x no FEJ", args.msckf, "_nofej"),
     ]
 

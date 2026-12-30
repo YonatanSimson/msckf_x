@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from msckf_gates import baselines, sequences
-from msckf_gates.common import GateReport, data_dir, fnum, gate_out, large_data_dir, read_csv, run, tool
+from msckf_gates.common import FEJ_ONLY, GateReport, data_dir, fnum, gate_out, large_data_dir, read_csv, run, tool
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_real import MAX_ATE_FRACTION
 from msckf_gates.stage3_uzh_study import score_run
@@ -234,7 +234,7 @@ def unique_jobs(datasets: list[list[Sequence]], settings: list[Setting]) -> list
 def run_jobs(jobs: list[Job], args: argparse.Namespace) -> Results:
     """The runs that succeeded."""
     out = gate_out(args.out)
-    options = [] if args.fej else ["--no-fej"]
+    options = [*FEJ_ONLY] if args.fej else ["--no-fej"]
     with ThreadPoolExecutor(max_workers=args.workers) as ex:
         for tracking in sequences.submit_tracking(ex, list({seq.name: seq for seq, _ in jobs}.values())):
             tracking.result()

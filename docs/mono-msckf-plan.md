@@ -30,7 +30,7 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 | 2026-10-17 | 3 | MSCKF on real data (`msckf_run`, gate `stage3_real`: EuRoC MH_01–05, TUM-VI room1, LaMAria R_01–03); max_clones sweep (11 kept); shared `sequences.py` | c9d4771 |
 | 2026-10-18 | 3 | Review fixes: IMU feeding for slow IMUs, per-run failures in `stage3_real`, FEJ and no-FEJ both reported (no-FEJ 3–5× better on EuRoC); OpenVINS docs comparison | c40dd0e |
 | 2026-10-19 | 3 | FEJ audit (equations and code, read-only): FEJ correct; its cost is the initialization transient frozen into the first clones (Stage 3 "FEJ audit"). Plan moved to `docs/`, equations document corrected (Section 7.9 added). Decision: FEJ off for the first test sweep | — |
-| 2026-12-30 | 3 | Goal check against OpenVINS passed, rule fixed before the runs: ATE 0.81x EuRoC, 0.58x TUM-VI, 0.92x UZH-FPV, 0.47x LaMAria, no recording lost (`progress.md`). Still open: the setting is not the default, the simulation gate fails | 99b05cd |
+| 2026-12-30 | 3 | Goal check against OpenVINS passed, rule fixed before the runs: ATE 0.81x EuRoC, 0.58x TUM-VI, 0.92x UZH-FPV, 0.47x LaMAria, no recording lost (`progress.md`). The setting is now the default (`msckf_run`, the gates' front end). Still open: the simulation gate fails | 99b05cd |
 
 ### Handover (2026-12-26)
 
@@ -38,7 +38,7 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 1. Initialization from zero biases: fixed for starts at rest (Stage 1b "Cold start"). Open: a cold start in motion, where the gyro bias must come from the images.
 2. UZH-FPV: fixed by its IMU noise, not by tracking (Stage 3 "UZH-FPV: the IMU noise"). This supersedes, below, every claim that short tracks cause its divergences. Gyro-aided prediction is shelved until accuracy needs it. Open: recheck the x4 inflation on EuRoC, TUM-VI and LaMAria.
 3. The simulated cart still diverges, and the zero-velocity update does not fix it.
-4. FEJ stays off by default: with the start and the noise fixed it is level on EuRoC and worse on UZH-FPV.
+4. (Superseded 2026-12-30: FEJ with landmarks, once settled, is the default.) FEJ stays off by default: with the start and the noise fixed it is level on EuRoC and worse on UZH-FPV.
 
 #### Previous handover (2026-10-19)
 
@@ -1418,7 +1418,7 @@ The plan's accuracy target is "ATE within 20 % of OpenVINS mono, run as a binary
 | Consistency | Average NEES of orientation and position over 50 Monte Carlo runs | Inside the χ² 95% band with FEJ |
 | Accuracy | ATE (4-DOF aligned) and RE on EuRoC, TUM-VI, UZH-FPV | Within 20% of OpenVINS mono, run as a binary |
 | Drift on cart data | Final position error as % of distance, RTK as ground truth | Reported per run; baseline for later work |
-| Calibration convergence | Extrinsic and t_d from a perturbed start on simulation | < 1 mm, < 0.1°, < 0.5 ms |
+| Calibration convergence | Extrinsic and t_d from a perturbed start on simulation | < 0.1°, < 0.5 ms; camera position: NEES in the band, error at most half of the start's (until 2026-12-30: < 1 mm) |
 | Robustness | Divergences per hour of data | 0 on all test sequences |
 | Runtime | Full pipeline on Orin | Real time at 20 Hz camera, < 30% of one core for the back end |
 

@@ -2,20 +2,21 @@
 metrics: accuracy, robustness, runtime).
 
 Runs tools/msckf_run on every sequence on disk (msckf_gates.sequences: EuRoC
-MH_01-05 and V1/V2_01-03, TUM-VI rooms, corridors and slides, the UZH-FPV Snapdragon sequences
-with ground truth, LaMAria R_01-03 on the undistorted pinhole export and on
-the raw fisheye) with the Stage 1b front-end tracks (cached by the Stage 1b
-gate), the Stage 1b initialization and the same noise inflation (IMU x4,
-2 px; UZH-FPV: config/uzh_fpv_imu.yaml, not inflated), without FEJ (the user's setting for the first test sweep, plan
-Handover) and with it, then scores each trajectory with tools/msckf_eval
-(ATE after a position + yaw alignment, relative error).
+MH_01-05 and V1/V2_01-03, TUM-VI rooms, corridors and slides, the UZH-FPV
+Snapdragon sequences with ground truth, LaMAria R_01-03 on the undistorted
+pinhole export and on the raw fisheye, R_01-13 with the corrected IMU) with the
+Stage 1b front-end tracks (cached by the Stage 1b gate), the Stage 1b
+initialization from zero biases and each dataset's noise (msckf_gates.sequences).
+Two variants: msckf_run's defaults ("FEJ": landmarks, FEJ once settled) and
+"no FEJ". Then scores each trajectory with tools/msckf_eval (ATE after a
+position + yaw alignment, relative error).
 
-Gated, without FEJ (plan, "Robustness: 0 divergences on all test sequences"):
+Gated, with the defaults and without FEJ (plan, "Robustness: 0 divergences on all test sequences"):
 every sequence initializes, runs to the end and never diverges: no
 non-finite or runaway state (msckf_run), a trajectory msckf_eval can score,
 and ATE RMSE at most 10 % of the distance travelled (a filter that has lost
 track can stay finite: EuRoC MH_03 at 30 clones reached 586 m ATE over 131 m).
-The same is reported with FEJ. Recorded for benchmark_compare, not gated
+Recorded for benchmark_compare, not gated
 until the OpenVINS mono baseline runs here (plan: "ATE within 20 % of
 OpenVINS mono, run as a binary"): ATE RMSE, rotation ATE RMSE, mean relative
 translation error, the back end's time per image (measured with --workers
@@ -81,7 +82,7 @@ def out_dir(out: Path, v: Variant) -> Path:
 def run_cmd(v: Variant, args: argparse.Namespace, d: Path) -> list:
     seq, fej = v
     cmd = [tool("msckf_run"), *seq.cam, "--tracks", sequences.tracks_csv(seq), "--imu-yaml", seq.imu_yaml,
-           "--gt", seq.gt, "--bias", seq.bias, *seq.noise, "--out", d]  # fmt: skip
+           "--gt", seq.gt, *seq.noise, "--out", d]  # fmt: skip
     cmd += [] if fej else ["--no-fej"]
     return cmd + (["--clones", args.clones] if args.clones is not None else [])
 
@@ -189,8 +190,9 @@ def main() -> int:
     bad = [v for v, diverged, _ in results if diverged]
     for fej in (False, True):
         record_geometric_means(report, [r for v, _, r in results if v[1] == fej], fej)
-    nofej_bad = [v for v in bad if not v[1]]
-    report.check("sequences failed or diverged without FEJ (or ATE > 10 % of distance)", len(nofej_bad), "<=", 0)
+    for fej, mode in ((True, "with the defaults"), (False, "without FEJ")):
+        count = sum(v[1] == fej for v in bad)
+        report.check(f"sequences failed or diverged {mode} (or ATE > 10 % of distance)", count, "<=", 0)
     if bad:
         report.note(f"failed or diverged: {', '.join(label(v) for v in bad)}")
     return report.finish(out)

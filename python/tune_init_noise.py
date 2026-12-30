@@ -36,6 +36,7 @@ from msckf_gates.common import (
     fnum,
     large_data_dir,
     nees_band,
+    options_key,
     read_csv,
     run,
     tool,
@@ -71,18 +72,23 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=args.workers) as ex:
         for f in [
-            ex.submit(run, [te, "tracks", *cam, *fe, "--out", out / f"tracks_{n}"], out / f"tracks_{n}.log")
+            ex.submit(
+                run,
+                [te, "tracks", *cam, *fe, "--out", out / f"tracks_{n}_{options_key(fe)}"],
+                out / f"tracks_{n}_{options_key(fe)}.log",
+            )
             for n, (cam, fe, _) in seqs.items()
-            if not (out / f"tracks_{n}" / "tracks.csv").exists()
+            if not (out / f"tracks_{n}_{options_key(fe)}" / "tracks.csv").exists()
         ]:
             f.result()  # fmt: skip
         grid = list(itertools.product(args.scales.split(","), args.pixels.split(",")))
         jobs = []
         for sc, px in grid:
-            for n, (cam, _, rest) in seqs.items():
+            for n, (cam, fe, rest) in seqs.items():
                 d = out / f"s{sc}_p{px}" / n
-                cmd = [de, "euroc", *cam, *rest, "--tracks", out / f"tracks_{n}" / "tracks.csv", "--windows",
-                       "0.5,1.0", "--imu-noise-scale", sc, "--pixel-sigma", px, "--out", d]  # fmt: skip
+                tracks = out / f"tracks_{n}_{options_key(fe)}" / "tracks.csv"
+                noise = ["--imu-noise-scale", sc, "--pixel-sigma", px]
+                cmd = [de, "euroc", *cam, *rest, "--tracks", tracks, "--windows", "0.5,1.0", *noise, "--out", d]
                 jobs.append(ex.submit(run, cmd, d.with_suffix(".log")))
         for f in jobs:
             f.result()

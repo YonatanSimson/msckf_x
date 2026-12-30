@@ -35,7 +35,7 @@ import cv2
 import numpy as np
 import yaml
 
-from msckf_gates.common import FRONT_END_TUMVI, REPO, data_dir, euroc_images, fnum, read_csv, run, tool
+from msckf_gates.common import FRONT_END_TUMVI, REPO, data_dir, euroc_images, fnum, options_key, read_csv, run, tool
 from msckf_gates.sequences import REAL_NOISE
 from play_euroc import to_u8
 from viz import FrameSink
@@ -74,7 +74,7 @@ def main() -> None:
     if not (root / "mav0" / args.cam).exists():
         raise SystemExit(f"{root}/mav0/{args.cam} not found (scripts/data/fetch_tumvi.sh {args.sequence})")
     d = args.out / f"{args.sequence}_{args.cam}"
-    tracks = d / "tracks" / "tracks.csv"
+    tracks = d / f"tracks_{options_key(FRONT_END_TUMVI)}" / "tracks.csv"
     if args.rerun or not tracks.exists():
         run([tool("tracker_eval"), "tracks", "--euroc", root, "--cam", args.cam, "--camchain", camchain,
              *FRONT_END_TUMVI, "--out", tracks.parent], d / "tracks.log")  # fmt: skip

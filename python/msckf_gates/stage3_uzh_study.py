@@ -24,7 +24,17 @@ import numpy as np
 import yaml
 
 from msckf_gates import sequences
-from msckf_gates.common import GateReport, fnum, gate_out, large_data_dir, read_csv, run, tool
+from msckf_gates.common import (
+    FEJ_ONLY,
+    GateReport,
+    basalt_flow_args,
+    fnum,
+    gate_out,
+    large_data_dir,
+    read_csv,
+    run,
+    tool,
+)
 from msckf_gates.sequences import Sequence
 from msckf_gates.stage3_real import MAX_ATE_FRACTION, score_trajectory
 
@@ -69,14 +79,14 @@ class Score:
 
 
 def tracks_csv(seq: Sequence, levels: int, out: Path) -> Path:
-    """The Stage 1b gate's cached tracks at the adopted 3 levels, else this study's."""
-    return sequences.tracks_csv(seq) if levels == 3 else out / f"tracks_{levels}levels_{seq.name}" / "tracks.csv"
+    return out / f"tracks_{levels}levels_{seq.name}" / "tracks.csv"
 
 
 def track(seq: Sequence, levels: int, out: Path) -> None:
     csv = tracks_csv(seq, levels, out)
     if not csv.exists():
-        run([tool("tracker_eval"), "tracks", *seq.cam, *seq.front_end, "--levels", levels, "--out", csv.parent],
+        front_end = basalt_flow_args(sequences.grid_px(seq))
+        run([tool("tracker_eval"), "tracks", *seq.cam, *front_end, "--levels", levels, "--out", csv.parent],
             log=f"{csv.parent}.log")  # fmt: skip
 
 
@@ -152,7 +162,7 @@ def main() -> int:
 
     mode = "FEJ" if args.fej else "no FEJ"
     out = gate_out(args.out or ("stage3_uzh_study_fej" if args.fej else "stage3_uzh_study"))
-    options = [] if args.fej else ["--no-fej"]
+    options = [*FEJ_ONLY] if args.fej else ["--no-fej"]
     report = GateReport(f"Stage 3 study: IMU noise and pyramid depth on UZH-FPV, {mode}")
     seqs = sequences.converted("uzh", [args.uzh_fpv / f"{n}_snapdragon_with_gt" for n in sequences.UZH_FPV])
     levels = sorted({v.levels for v in VARIANTS})

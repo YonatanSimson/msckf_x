@@ -2,7 +2,8 @@
 
 OpenVINS refines focal length, image center and distortion while it runs and prints them. For each recording of a rig,
 our stored runs are repeated with the change that OpenVINS made on the other recordings of that rig (median), never on
-the same one: all of it, the center only, and with the opposite sign. That recordings agree on a change proves little,
+the same one: all of it, the center only, and with the opposite sign. The published camera is run again too, so that
+msckf_run's defaults are the same for all. That recordings agree on a change proves little,
 as they share their motion. A calibration to blame gets better with the change and worse with its opposite.
 
   python -m msckf_gates.stage3_intrinsics_study --ours DIR --setting LABEL --openvins DIR --rig uzh_indoor_45 ...
@@ -169,7 +170,9 @@ def study_rig(rig: str, args: argparse.Namespace, out: Path) -> str:
     outcomes: Outcomes = {}
     with ThreadPoolExecutor(max_workers=args.workers) as ex:
         truths = dict(zip(names, ex.map(lambda n: corrected_truth(args.ours, args.setting, n), names)))
-        dirs = {(PUBLISHED, n, v): ex.submit(lambda d: d, d) for (n, v), d in stored.items()}
+        dirs = {
+            (PUBLISHED, n, v): ex.submit(rerun, d, [], out / f"{n}_{PUBLISHED}_{v:g}") for (n, v), d in stored.items()
+        }
         for (n, v), d in stored.items():
             for label, camera in tried[n].items():
                 target = out / f"{n}_{label.replace(' ', '_')}_{v:g}"

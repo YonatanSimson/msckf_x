@@ -7,8 +7,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from msckf_gates import sequences
-from msckf_gates.sequences import Sequence
-from msckf_gates.stage3_goal_check import REPEATS, Repeat, ate_or_lost, attempt, grid_px
+from msckf_gates.common import basalt_flow_args
+from msckf_gates.sequences import Sequence, grid_px, tracks_csv
+from msckf_gates.stage3_goal_check import REPEATS, Repeat, ate_or_lost, attempt
 
 
 def recording(root: Path) -> Sequence:
@@ -67,6 +68,14 @@ class GridTest(unittest.TestCase):
             seq = replace(recording(Path(tmp)), front_end=["--grid", "50", "--grid", 40])
 
         self.assertEqual(grid_px(seq), 40)
+
+
+class TrackCacheTest(unittest.TestCase):
+    def test_another_front_end_does_not_reuse_the_tracks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            seq = recording(Path(tmp))
+
+        self.assertNotEqual(tracks_csv(seq), tracks_csv(replace(seq, front_end=basalt_flow_args(50))))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@ import os
 import shlex
 import subprocess
 import sys
+import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +38,7 @@ def large_data_dir():
 # at Basalt 914808d: frame_to_frame, pattern 51, 5 iterations, 3 levels, 0.2 px
 # forward-backward; detection grid 40 px for TUM-VI 512, 50 px otherwise),
 # plus the camera model's valid-region mask so every feature has a bearing.
+# The adopted front end adds KEEP_FEATURES to them.
 def basalt_flow_args(grid_px):
     return [
         "--tracker",
@@ -56,8 +59,21 @@ def basalt_flow_args(grid_px):
     ]
 
 
-FRONT_END_TUMVI = basalt_flow_args(40)
-FRONT_END_EUROC = basalt_flow_args(50)  # also used for TartanAir and KITTI
+# On top of Basalt: loses fewer features, drops those off the epipolar geometry (docs/progress.md, tracker options).
+KEEP_FEATURES = ["--skip-failed-levels", "--levels", "4", "--backward-from-start", "--epipolar-px", "1"]
+FRONT_END_TUMVI = basalt_flow_args(40) + KEEP_FEATURES
+FRONT_END_EUROC = basalt_flow_args(50) + KEEP_FEATURES  # also used for TartanAir and KITTI
+
+
+def options_key(options: Iterable[object]) -> str:
+    """For the name of a folder that caches what these options made."""
+    return f"{zlib.crc32(' '.join(map(str, options)).encode()):08x}"
+
+
+# msckf_run's defaults of the filter, for the tools that do not have them.
+DEFAULT_FILTER = ("--landmarks", "50", "--settled-velocity-sigma", "0.2", "--settled-travel", "0.5")
+# msckf_run with FEJ from the start and none of the defaults that came with it later. Studies of FEJ alone use it.
+FEJ_ONLY = ("--landmarks", "0", "--settled-velocity-sigma", "inf", "--settled-travel", "0")
 
 
 def euroc_images(cam_dir):
