@@ -33,8 +33,8 @@ struct Fixture {
 };
 
 // Noise-free handheld run; clones at five frames 0.2 s apart and a landmark
-// seen in all.
-inline Fixture makeFixture(bool fej) {
+// seen in all. The image center is a state when its sigma is positive.
+inline Fixture makeFixture(bool fej, double image_center_sigma = 0.0) {
   SimConfig c = defaultSimConfig(Scenario::kHandheld);
   c.duration = 4.0;
   c.imu_noise_enabled = false;
@@ -48,6 +48,7 @@ inline Fixture makeFixture(bool fej) {
   init.P.setIdentity();
   StateOptions options;
   options.fej = fej;
+  options.image_center_sigma = image_center_sigma;
   FilterState s(init, c.R_IC, c.p_IC, c.time_offset, options, Eigen::Matrix<double, 7, 7>::Identity());
   std::map<int64_t, int> seen;
   for (int f = 20; f < 40; f += 4) {

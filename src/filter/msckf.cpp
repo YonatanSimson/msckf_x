@@ -13,12 +13,12 @@ namespace msckf::filter {
 namespace {
 
 // The image's features with a bearing, as tracks of one observation.
-std::vector<FeatureTrack> unprojected(const CameraModel& camera, double t_cam,
+std::vector<FeatureTrack> unprojected(const CameraModel& camera, const Eigen::Vector2d& center_offset, double t_cam,
                                       const std::vector<FeatureObservation>& observations) {
   std::vector<FeatureTrack> out;
   for (const FeatureObservation& o : observations) {
     Eigen::Vector3d bearing;
-    if (camera.unproject(o.uv, bearing)) out.push_back({o.id, {t_cam}, {o.uv}, {bearing}});
+    if (camera.unproject(o.uv - center_offset, bearing)) out.push_back({o.id, {t_cam}, {o.uv}, {bearing}});
   }
   return out;
 }
@@ -44,7 +44,7 @@ void Msckf::addImu(const ImuSample& sample) { imu_.push_back(sample); }
 FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>& observations) {
   const auto t0 = std::chrono::steady_clock::now();
   FrameResult result;
-  const std::vector<FeatureTrack> seen = unprojected(*camera_, t_cam, observations);
+  const std::vector<FeatureTrack> seen = unprojected(*camera_, state_.image_center_offset, t_cam, observations);
   if (options_.zero_velocity.enabled) stationarity_.addFrame(bearings(seen, t_cam + state_.t_d));
   if (options_.zero_velocity.enabled && holdStill(t_cam + state_.t_d)) {
     result.zero_velocity = true;

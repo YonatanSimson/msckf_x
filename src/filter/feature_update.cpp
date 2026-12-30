@@ -30,7 +30,8 @@ struct WindowTrack {
   std::vector<Sophus::SE3d> T_GC;
 };
 
-WindowTrack observationsInWindow(const FilterState& s, const FeatureTrack& track) {
+// The bearings are taken anew when the image center is estimated: it may have moved since the image.
+WindowTrack observationsInWindow(const FilterState& s, const CameraModel& camera, const FeatureTrack& track) {
   const Sophus::SE3d T_IC(s.R_IC, s.p_IC);
   const auto earlier = [](const Clone& c, double t) { return c.t_cam < t; };
   WindowTrack out;
@@ -38,9 +39,11 @@ WindowTrack observationsInWindow(const FilterState& s, const FeatureTrack& track
   for (size_t k = 0; k < track.t_cam.size(); ++k) {
     const auto it = std::lower_bound(s.clones().begin(), s.clones().end(), track.t_cam[k], earlier);
     if (it == s.clones().end() || it->t_cam != track.t_cam[k]) continue;
+    Eigen::Vector3d bearing = track.bearing[k];
+    if (s.imageCenterIndex() >= 0 && !camera.unproject(track.uv[k] - s.image_center_offset, bearing)) continue;
     out.obs.t_cam.push_back(track.t_cam[k]);
     out.obs.uv.push_back(track.uv[k]);
-    out.obs.bearing.push_back(track.bearing[k]);
+    out.obs.bearing.push_back(bearing);
     out.clone_of_obs.push_back(static_cast<size_t>(it - s.clones().begin()));
     out.T_GC.push_back(Sophus::SE3d(it->R_GI, it->p_GI) * T_IC);
   }
@@ -87,7 +90,7 @@ bool linearizeFeature(const FilterState& s, const CameraModel& camera, const Fea
     const Eigen::Vector3d h = R_CI * (c.R_GI.inverse() * f.scaledFrom(c.p_GI) - f.x.z() * s.p_IC);
     Eigen::Vector2d uv;
     if (!camera.project(h, uv)) return false;
-    out->r.segment<2>(2 * j) = track.uv[j] - uv;
+    out->r.segment<2>(2 * j) = track.uv[j] - uv - s.image_center_offset;
     // Jacobians at the linearization point: with FEJ the clone's first
     // estimates (see Clone).
     const Sophus::SO3d& R_GI = fej ? c.R_GI_fej : c.R_GI;
@@ -108,6 +111,7 @@ bool linearizeFeature(const FilterState& s, const CameraModel& camera, const Fea
       out->H_x.block<2, 3>(2 * j, e) = J * Sophus::SO3d::hat(h_lin);
       out->H_x.block<2, 3>(2 * j, e + 3) = -rho * J * R_CI;
     }
+    if (const int o = s.imageCenterIndex(); o >= 0) out->H_x.block<2, 2>(2 * j, o).setIdentity();
   }
   return true;
 }
@@ -172,6 +176,7 @@ std::vector<int> observedColumns(const FilterState& s, const std::vector<size_t>
   if (const int e = s.extrinsicIndex(); e >= 0) {
     for (int k = 0; k < 6; ++k) columns.push_back(e + k);
   }
+  if (const int o = s.imageCenterIndex(); o >= 0) columns.insert(columns.end(), {o, o + 1});
   return columns;
 }
 
@@ -193,7 +198,7 @@ bool passesGate(const FilterState& s, const ProjectedResidual& m, const Lineariz
 std::optional<LinearizedTrack> linearizeTrack(const FilterState& s, const CameraModel& camera,
                                               const FeatureTrack& track, const UpdateOptions& options,
                                               UpdateStats* stats) {
-  const WindowTrack window = observationsInWindow(s, track);
+  const WindowTrack window = observationsInWindow(s, camera, track);
   const std::vector<Sophus::SE3d>& T_GC = window.T_GC;
   // Two observations at least: 2M - 3 rows remain after the nullspace projection.
   if (static_cast<int>(T_GC.size()) < std::max(options.min_observations, 2)) return std::nullopt;

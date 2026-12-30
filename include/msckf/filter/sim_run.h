@@ -12,7 +12,8 @@ namespace msckf::filter {
 
 // How a simulated filter run starts: at the true state at the first frame at
 // or after t_start, minus an error drawn from the initial covariance (so the
-// NEES of a Monte Carlo set is meaningful). The same for the calibration.
+// NEES of a Monte Carlo set is meaningful). The same for the calibration, and
+// for the image center when options.state estimates it, with its sigma there.
 struct SimRunConfig {
   double t_start = 1.0;
   double sigma_theta = 0.5 * M_PI / 180.0;  // rad, each axis
@@ -38,6 +39,8 @@ struct SimEpoch {
   Eigen::Vector3d ext_theta_err = Eigen::Vector3d::Zero();  // Log(R_IC_est^T R_IC_true)
   Eigen::Vector3d ext_p_err = Eigen::Vector3d::Zero();
   double td_err = 0.0;
+  Eigen::Vector2d center_err = Eigen::Vector2d::Zero();  // image center, px
+  double center_nees = 0.0;                              // 2 dof; 0 when it is not estimated
   // IMU state at the image time: the propagated estimate (where FEJ
   // linearizes, and the image's clone's first estimate) and the updated one;
   // Phi is the filter's IMU transition from the previous image to this one.

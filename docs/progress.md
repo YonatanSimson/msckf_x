@@ -137,8 +137,33 @@ support is in.
 
      Mean yaw drift per 5 s on indoor 45: +0.87 deg published, +0.20 center only, +2.06 opposite. The forward gains are
      small and may be noise
-   - [ ] So: refine the image center in the filter, from the published one with a prior. Then see if focal length and
-     distortion add anything. Must keep EuRoC and TUM-VI level
+   - [x] So: refine the image center in the filter (`--image-center-sigma`, px). **Built, stays off by default:** it did not
+     keep EuRoC level. `scripts/run_calibration_states.sh`, start sigma 3 px, medians of 3 runs, candidate tracker:
+
+     | Recordings | ATE over a fixed center | Better on | Spread of the center between recordings over its claimed sigma (x, y) |
+     |---|---:|---:|---:|
+     | UZH-FPV indoor 45 | **0.690x** | 5 of 6 | 2.2, 2.7 |
+     | UZH-FPV outdoor forward | 0.886x | 2 of 3 | 1.7, 1.0 |
+     | UZH-FPV outdoor 45 | 1.002x | 0 of 1 | - |
+     | UZH-FPV indoor forward | 1.039x | 2 of 6 | 4.1, 1.9 |
+     | TUM-VI | 0.895x (0.996x without corridor3) | 9 of 14 | 2.3, 2.0 |
+     | EuRoC | **1.058x** | 4 of 11 | 5.5, 3.3 |
+
+     - **Indoor 45: the published center is likely off to the right.** All six flights say so with both trackers: -1.2 to
+       -3.3 px with the candidate, -1.3 to -5.8 px with the current one (0.771x, 6 of 6). With a fixed center the filter
+       turns the camera instead: +0.54 deg about its vertical axis on average, +0.10 with the center free. A roll of about
+       -0.5 deg stays, so the center may not be all that is wrong
+     - **The published UZH-FPV calibrations differ in quality.** Kalibr's mean camera-IMU reprojection error: 1.0 px indoor
+       45, 0.6 indoor forward, 0.4 outdoor 45, 0.2 outdoor forward. Outdoor 45 has its center 9 px (left camera) and 15 px
+       (right) from indoor 45's. On indoor forward the filter turns the camera by +0.19 to +0.26 deg on all six flights,
+       about the published outdoor forward value (+0.21 deg)
+     - **The claimed sigma is too small on real data,** honest in simulation. EuRoC V1_01 and V2_01 end 5.3 and 5.4 px off
+       at a claimed 0.3. The estimate is no calibration
+     - Ruled out as the cause: the start value (a center moved by 5 px ends at the same place), landmarks, FEJ, white noise,
+       and tracks that slide at random (simulated up to 0.2 px per image: 0.6 px off at most). The tracker matters: V1_01
+       gives +5.3 px with the candidate and +2.3 with the current one. Likely a tracker error that depends on the motion,
+       which may also make the claimed yaw drift too small. Not shown yet
+     - The initialization keeps the published center
 3. [ ] Fast turns: match to the detection image (4 levels, skipping failed ones) when the features move fast, to the
    previous image otherwise. V2_03, 64 to 76 s: 66 % of the features survive an image (median) against 3 % with the
    current tracker, 9 % with 5 levels, 44 % with OpenVIO's. Everywhere it gives 0.39x on the hard Vicon rooms but 1.24x in
@@ -160,7 +185,8 @@ support is in.
 **Ideas to check later:**
 
 - [ ] Before stage 4: the filter claims too little yaw drift (EuRoC 0.33 deg against a real 0.91).
-  It starts nearly certain of its yaw, so most of what it claims is drift. Find the cause, do not just inflate it
+  It starts nearly certain of its yaw, so most of what it claims is drift. Find the cause, do not just inflate it.
+  The image center shows the same: start with tracker errors that depend on the motion
 - [ ] What the filter claims for its scale drift: from the covariance, no scale state today. Real one: about 1 %
 - [ ] Correct the time offset of UZH-FPV's ground truth, for all systems alike (8 to 17 ms indoors)
 - [ ] Keyframe-like window: keep some older, well-spaced clones for more baseline at the same size (as visloc does)

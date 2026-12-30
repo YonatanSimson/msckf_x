@@ -856,7 +856,7 @@ Stage 3 is a standard error-state MSCKF with IMU-pose clones, FEJ, online extrin
 ### State
 
 - **IMU:** R_GI, p, v, b_g, b_a, with a 15-dim error state.
-- **Calibration:** extrinsic R_IC, p_IC (6), time offset t_d (1), intrinsics optional and model-dependent.
+- **Calibration:** extrinsic R_IC, p_IC (6), time offset t_d (1), image center offset (2, `image_center_sigma`, off by default: helps where the published center is off, UZH-FPV indoor 45, but makes EuRoC worse and claims too small a sigma; see `progress.md`). Other intrinsics are not estimated.
 - **Clones:** IMU poses at image times, window N ≈ 11, configurable.
 
 ### Propagation

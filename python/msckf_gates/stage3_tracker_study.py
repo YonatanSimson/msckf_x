@@ -67,6 +67,10 @@ MODES: dict[str, tuple[str, ...]] = {
     "fej": SETTLED,
     "landmarks": (*SETTLED, "--landmarks", "50"),
     **{f"landmarks_travel{m}": (*SETTLED, "--landmarks", "50", "--settled-travel", m) for m in ("0.5", "1", "2")},
+    "landmarks_travel0.5_center3": (
+        *(*SETTLED, "--landmarks", "50", "--settled-travel", "0.5"),
+        *("--image-center-sigma", "3"),
+    ),
     "landmarks_drift0.25": (*SETTLED, "--landmarks", "50", "--landmark-drift", "0.25"),
     "landmarks_drift0.5": (*SETTLED, "--landmarks", "50", "--landmark-drift", "0.5"),
     "landmarks_drift1": (*SETTLED, "--landmarks", "50", "--landmark-drift", "1"),

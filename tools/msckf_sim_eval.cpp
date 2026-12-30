@@ -6,7 +6,7 @@
 //   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car] [--runs N] [--duration S]
 //                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N]
 //                  [--landmarks N] [--landmark-drift PX] [--settled-velocity-sigma MPS] [--pixel-noise PX]
-//                  [--settled-travel M] [--pixel-walk PX] [--zupt-shake PX]
+//                  [--settled-travel M] [--image-center-sigma PX] [--pixel-walk PX] [--zupt-shake PX]
 //                  [--min-parallax DEG] [--init-scale K]
 //                  [--depth-stats] [--oracle-jacobians] [--oracle-selection] [--filter-noise-scale K]
 //                  [--no-perturb] --out DIR
@@ -14,7 +14,8 @@
 // Output: epochs.csv, one row per run and image: true speed, errors of the newest clone
 // (rotation in deg, position in m), velocity error (m/s), pose / orientation /
 // position / velocity NEES, calibration errors, observations in the image,
-// update statistics and time. With --depth-stats, depth.csv: log(estimated /
+// update statistics and time, image center error (px) and its NEES. --image-center-sigma
+// moves each run's true center by a draw with this sigma and lets the filter estimate it. With --depth-stats, depth.csv: log(estimated /
 // true depth) of every used feature.
 // The Stage 3 gate (python/msckf_gates/stage3_sim.py) computes the metrics.
 
@@ -47,6 +48,7 @@ struct Args {
   double init_scale = 1.0;  // scales every initial sigma (SimRunConfig)
   double settled_velocity_sigma = filter::MsckfOptions{}.settled_velocity_sigma;
   double settled_travel_m = filter::MsckfOptions{}.settled_travel_m;
+  double image_center_sigma = 0.0;  // px; of the simulated error and of the filter's prior
   bool depth_stats = false, oracle_jacobians = false, oracle_selection = false;  // diagnosis, with the true landmarks
   bool fej = true, extrinsic = true, time_offset = true, perturb = true;
 };
@@ -58,6 +60,7 @@ int run(const Args& a) {
   options.state.fej = a.fej;
   options.state.estimate_extrinsic = a.extrinsic;
   options.state.estimate_time_offset = a.time_offset;
+  options.state.image_center_sigma = a.image_center_sigma;
   options.max_clones = a.clones;
   options.landmarks.max_landmarks = a.landmarks;
   options.landmarks.drift_px = a.landmark_drift_px;
@@ -68,9 +71,9 @@ int run(const Args& a) {
 
   fs::create_directories(a.out);
   std::ofstream csv(fs::path(a.out) / "epochs.csv");
-  csv << "run,t,speed_mps,rot_err_deg,pos_err_m,pos_err_z_m,vel_err_mps,nees_pose,nees_ori,nees_pos,nees_vel,nees_bg,nees_ba,"
-         "ext_rot_err_deg,"
-         "ext_pos_err_m,td_err_ms,observations,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms\n"
+  csv << "run,t,speed_mps,rot_err_deg,pos_err_m,pos_err_z_m,vel_err_mps,nees_pose,nees_ori,nees_pos,nees_vel,"
+         "nees_bg,nees_ba,ext_rot_err_deg,ext_pos_err_m,td_err_ms,observations,features,used,"
+         "rejected_triangulation,rejected_chi2,rows,nis,time_ms,center_err_px,center_nees\n"
       << std::setprecision(10);
   std::ofstream depth_csv;
   if (a.depth_stats) {
@@ -120,7 +123,8 @@ int run(const Args& a) {
           << n.orientation << ',' << n.position << ',' << nees_v << ',' << e.nees_bg << ',' << e.nees_ba << ',' << e.ext_theta_err.norm() * 180.0 / M_PI
           << ',' << e.ext_p_err.norm() << ',' << e.td_err * 1e3 << ',' << e.observations << ',' << e.update.features << ','
           << e.update.used << ',' << e.update.rejected_triangulation << ',' << e.update.rejected_chi2 << ','
-          << e.update.rows << ',' << e.update.nis << ',' << e.time_ms << '\n';
+          << e.update.rows << ',' << e.update.nis << ',' << e.time_ms << ',' << e.center_err.norm()
+          << ',' << e.center_nees << '\n';
     }
     if (!epochs.empty()) {
       const auto& l = epochs.back();
@@ -149,6 +153,7 @@ int main(int argc, char** argv) {
       else if (arg == "--clones") a.clones = std::stoi(next());
       else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
       else if (arg == "--settled-travel") a.settled_travel_m = std::stod(next());
+      else if (arg == "--image-center-sigma") a.image_center_sigma = std::stod(next());
       else if (arg == "--landmarks") a.landmarks = std::stoi(next());
       else if (arg == "--landmark-drift") a.landmark_drift_px = std::stod(next());
       else if (arg == "--pixel-noise") a.pixel_noise = std::stod(next());

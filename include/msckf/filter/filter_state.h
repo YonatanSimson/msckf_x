@@ -18,6 +18,8 @@ struct StateOptions {
   bool fej = true;                  // first-estimates Jacobians (plan, Stage 3 "Propagation")
   bool estimate_extrinsic = true;   // R_IC, p_IC
   bool estimate_time_offset = true;  // t_d, with t_imu = t_cam + t_d
+  /// px, per axis: how far the true image center may be from the camera model's. 0: not estimated, taken as true.
+  double image_center_sigma = 0.0;
 };
 
 // An IMU pose cloned at an image time. The FEJ copy is the estimate at the
@@ -53,6 +55,7 @@ struct LandmarkCovariance {
 //   [0, 15)        IMU: dtheta (R_GI = R_hat Exp(dtheta)), dp, dv, db_g, db_a
 //   [15, 21)       extrinsic, if estimated: dtheta_IC (R_IC = R_hat Exp), dp_IC
 //   next 1         time offset t_d, if estimated
+//   next 2         image center offset, if estimated
 //   3 per landmark d(alpha, beta, rho), in the order they were added
 //   6 per clone    dtheta, dp of each clone, oldest first
 //
@@ -68,6 +71,8 @@ class FilterState {
   int dim() const { return static_cast<int>(P.rows()); }
   int extrinsicIndex() const { return options_.estimate_extrinsic ? imu_err::kDim : -1; }
   int timeOffsetIndex() const;
+  /// Of the image center offset's two states; -1 when it is not estimated.
+  int imageCenterIndex() const { return options_.image_center_sigma > 0.0 ? landmarks_start_ - 2 : -1; }
   int landmarkIndex(size_t i) const { return landmarks_start_ + 3 * static_cast<int>(i); }
   int cloneIndex(size_t i) const { return landmarkIndex(landmarks_.size()) + 6 * static_cast<int>(i); }
   const std::deque<Clone>& clones() const { return clones_; }
@@ -110,6 +115,8 @@ class FilterState {
   Sophus::SO3d R_IC;
   Eigen::Vector3d p_IC = Eigen::Vector3d::Zero();
   double t_d = 0.0;
+  /// px: true pixel = camera model's pixel + this. A shift of the image center (cx, cy) in every camera model.
+  Eigen::Vector2d image_center_offset = Eigen::Vector2d::Zero();
   Eigen::MatrixXd P;
 
  private:

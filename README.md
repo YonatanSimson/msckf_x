@@ -78,7 +78,6 @@ flights.
 
 **Next:**
 
-- [ ] Refine the camera's image center in the filter: UZH-FPV's published one is likely off
 - [ ] Tracker for fast turns: match to the detection image there
 - [ ] Confirm the goal: repeated OpenVINS runs, one default setting
 - [ ] Stage 4

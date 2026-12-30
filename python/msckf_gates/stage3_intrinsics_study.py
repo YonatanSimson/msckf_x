@@ -100,15 +100,22 @@ def outcome(run_dir: Path, truth: Poses) -> Outcome:
     return Outcome(ate_of(run_dir / "eval" / "metrics.csv"), float(np.mean(yaw)))
 
 
-def rerun(run_dir: Path, camera: Camera, out: Path) -> Path:
+def rerun(run_dir: Path, options: list[str], out: Path) -> Path:
+    """The stored run with more options, which win over its own."""
     command = stored_command(run_dir)
     out.mkdir(parents=True, exist_ok=True)
-    write_camchain(sensor_of(run_dir), camera, out / "camchain.yaml")
-    run([tool("msckf_run"), *command[1:], "--camchain", out / "camchain.yaml", "--out", out], log=out / "run.log")
+    run([tool("msckf_run"), *command[1:], *options, "--out", out], log=out / "run.log")
     gt = option(command, "--gt")
     run([tool("msckf_eval"), "--gt", gt, "--gt-format", "euroc", "--est", out / "est.txt", "--name", out.name,
          "--out", out / "eval"], log=out / "eval.log")  # fmt: skip
     return out
+
+
+def rerun_with_camera(run_dir: Path, camera: Camera, out: Path) -> Path:
+    out.mkdir(parents=True, exist_ok=True)
+    camchain = out / "camchain.yaml"
+    write_camchain(sensor_of(run_dir), camera, camchain)
+    return rerun(run_dir, ["--camchain", str(camchain)], out)
 
 
 def sensor_of(run_dir: Path) -> Path:
@@ -166,7 +173,7 @@ def study_rig(rig: str, args: argparse.Namespace, out: Path) -> str:
         for (n, v), d in stored.items():
             for label, camera in tried[n].items():
                 target = out / f"{n}_{label.replace(' ', '_')}_{v:g}"
-                dirs[label, n, v] = ex.submit(rerun, d, camera, target)
+                dirs[label, n, v] = ex.submit(rerun_with_camera, d, camera, target)
         for label in (PUBLISHED, *tried[names[0]]):
             outcomes[label] = {
                 n: median_outcome([outcome(dirs[label, n, v].result(), truths[n]) for v in VARIATIONS]) for n in names

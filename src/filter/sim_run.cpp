@@ -58,6 +58,10 @@ std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraMo
       config.sigma_td;
   const Eigen::Matrix<double, 7, 7> calib_cov = cd.cwiseAbs2().asDiagonal();
 
+  // The camera model stays the filter's; the true center is moved, by shifting the pixels.
+  Eigen::Vector2d center = Eigen::Vector2d::Zero();
+  if (options.state.image_center_sigma > 0.0) center = draw(options.state.image_center_sigma).head<2>();
+
   Msckf filter(camera, init, R_IC, p_IC, t_d, calib_cov, options);
   size_t imu_i = 0;
   while (imu_i < data.imu.size() && data.imu[imu_i].t <= t0) ++imu_i;
@@ -73,7 +77,7 @@ std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraMo
     if (imu_i == data.imu.size() && data.imu.back().t < t_img) break;
     std::vector<FeatureObservation> obs;
     obs.reserve(frame.observations.size());
-    for (const Observation& o : frame.observations) obs.push_back({o.landmark_id, o.uv});
+    for (const Observation& o : frame.observations) obs.push_back({o.landmark_id, o.uv + center});
     const FrameResult r = filter.addImage(frame.t_cam, obs);
 
     const FilterState& s = filter.state();
@@ -94,6 +98,10 @@ std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraMo
     e.ext_theta_err = (s.R_IC.inverse() * sc.R_IC).log();
     e.ext_p_err = sc.p_IC - s.p_IC;
     e.td_err = sc.time_offset - s.t_d;
+    e.center_err = center - s.image_center_offset;
+    if (const int c = s.imageCenterIndex(); c >= 0) {
+      e.center_nees = e.center_err.dot(s.P.block<2, 2>(c, c).ldlt().solve(e.center_err));
+    }
     e.nav_prior = s.nav_fej;
     e.nav_post = s.nav;
     e.Phi = s.Phi_last;

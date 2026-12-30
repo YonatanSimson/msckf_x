@@ -19,7 +19,7 @@ struct FeatureTrack {
   int64_t id = 0;
   std::vector<double> t_cam;
   std::vector<Eigen::Vector2d> uv;
-  std::vector<Eigen::Vector3d> bearing;  // unit, camera frame (camera model's unproject)
+  std::vector<Eigen::Vector3d> bearing;  // unit, camera frame, with the image center known when it was seen
 };
 
 struct UpdateOptions {
@@ -55,7 +55,8 @@ struct UpdateStats {
 // Measurement model of one feature in clone i's image, with the feature in
 // anchored inverse depth f (see AnchoredPoint; the anchor frame is fixed):
 //   q_I = R_GI^T f.scaledFrom(p_GI) = rho p_I,  h = R_IC^T (q_I - rho p_IC) = rho p_C,
-//   uv = pi(h)  (every camera model is invariant to a positive scale of p_C).
+//   uv = pi(h) + c  (every camera model is invariant to a positive scale of p_C; c is the image center offset, whose
+//   block of duv is the identity).
 // Blocks of dh (right perturbations): clone dtheta [q_I]x, clone dp
 // -rho R_GI^T, extrinsic dtheta_IC [h]x, dp_IC -rho R_IC^T (all but the
 // extrinsic rotation times R_IC^T), feature d(alpha, beta, rho)
@@ -94,11 +95,12 @@ ProjectedResidual projectOutFeature(FeatureJacobian fj);
 struct LinearizedTrack {
   AnchoredPoint f;                        // triangulated from the current clone estimates
   FeatureJacobian fj;
-  std::vector<int> columns;               // where H_x can be non-zero: the observing clones and the extrinsic
+  std::vector<int> columns;               // where H_x can be non-zero (observedColumns)
   std::optional<double> depth_log_ratio;  // with a landmark oracle (UpdateStats::depth_log_ratio)
 };
 
-/// The columns of H_x that observations at these clones can make non-zero: the clones' and the extrinsic's.
+/// The columns of H_x that observations at these clones can make non-zero: the clones', the extrinsic's and
+/// the image center's.
 std::vector<int> observedColumns(const FilterState& s, const std::vector<size_t>& clone_of_obs);
 
 /// Triangulates and linearizes a track; counts it, or its rejection, in stats. Empty when it has too few

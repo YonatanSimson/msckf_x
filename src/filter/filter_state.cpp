@@ -26,10 +26,14 @@ FilterState::FilterState(const ImuInitState& init, const Sophus::SO3d& R_IC_in, 
   }
   if (options_.estimate_time_offset) keep.push_back(6);
   landmarks_start_ = imu_err::kDim + static_cast<int>(keep.size());
+  if (options_.image_center_sigma > 0.0) landmarks_start_ += 2;
   P = Eigen::MatrixXd::Zero(landmarks_start_, landmarks_start_);
   P.topLeftCorner<imu_err::kDim, imu_err::kDim>() = init.P;
   for (size_t i = 0; i < keep.size(); ++i) {
     for (size_t j = 0; j < keep.size(); ++j) P(imu_err::kDim + i, imu_err::kDim + j) = calib_cov(keep[i], keep[j]);
+  }
+  if (const int c = imageCenterIndex(); c >= 0) {
+    P.diagonal().segment<2>(c).setConstant(options_.image_center_sigma * options_.image_center_sigma);
   }
 }
 
@@ -50,6 +54,7 @@ void FilterState::inject(const Eigen::VectorXd& dx) {
     p_IC += dx.segment<3>(e + 3);
   }
   if (const int d = timeOffsetIndex(); d >= 0) t_d += dx(d);
+  if (const int c = imageCenterIndex(); c >= 0) image_center_offset += dx.segment<2>(c);
   for (size_t i = 0; i < landmarks_.size(); ++i) landmarks_[i].f.x += dx.segment<3>(landmarkIndex(i));
   for (size_t i = 0; i < clones_.size(); ++i) {
     const int c = cloneIndex(i);

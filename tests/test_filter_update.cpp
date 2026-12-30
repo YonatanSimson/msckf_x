@@ -64,6 +64,18 @@ TEST(FilterUpdate, JacobiansMatchFiniteDifferences) {
   EXPECT_LT((fd.H_f - fj.H_f).norm(), 1e-6 * fj.H_f.norm());
 }
 
+TEST(FilterUpdate, JacobiansMatchFiniteDifferencesWithTheImageCenter) {
+  Fixture fx = makeFixture(false, 1.0);
+  fx.state.inject(1e-3 * Eigen::VectorXd::LinSpaced(fx.state.dim(), -1.0, 1.0));
+  FeatureJacobian fj;
+  ASSERT_TRUE(linearizeFeature(fx.state, *camera(), fx.track, fx.clone_of_obs, fx.f, &fj));
+
+  const FeatureJacobian fd = finiteDifferences(fx, fx.f);
+
+  EXPECT_GT(fj.H_x.middleCols<2>(fx.state.imageCenterIndex()).norm(), 1.0);
+  EXPECT_LT((fd.H_x - fj.H_x).norm(), 1e-6 * fj.H_x.norm());
+}
+
 // A point at infinity (rho = 0): the Jacobians stay finite and correct, and
 // only clone and extrinsic rotations are constrained.
 TEST(FilterUpdate, PointAtInfinityConstrainsRotationOnly) {

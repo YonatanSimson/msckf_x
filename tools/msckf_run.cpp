@@ -5,7 +5,7 @@
 //             [--gyro-bias-sigma RPS] [--acc-bias-sigma MPS2]
 //             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
 //             [--in-place] [--landmarks N] [--landmark-drift PX] [--settled-velocity-sigma MPS]
-//             [--settled-travel M]
+//             [--settled-travel M] [--image-center-sigma PX]
 //
 // Sequences in EuRoC layout (EuRoC, TUM-VI, LaMAria and KITTI conversions)
 // with the front end's tracks (tracker_eval tracks). Initializes with the
@@ -28,6 +28,9 @@
 // --settled-velocity-sigma: FEJ and landmarks wait until the velocity is known this well (default: no wait).
 // --settled-travel: they also wait until the motion since the start or the last stop spanned this much, m (default 0),
 // or for 10 s without the zero-velocity update.
+// --image-center-sigma: estimate the image center (cx, cy) too, this far from the calibration's at one sigma, px
+// (default 0: not estimated). The initialization keeps the calibration's center. On real data the claimed sigma is far
+// too small: do not read the estimate as a calibration.
 // The extrinsic and time offset start at the calibration (Kalibr's timeshift_cam_imu,
 // when the camchain or sensor.yaml has it) and are estimated.
 //
@@ -37,7 +40,10 @@
 //               update handled it, and with --gt (yaw and position aligned at the start) the NEES
 //               of the orientation and position (3 dof each), tilt (2) and yaw (1), and the tilt
 //               and yaw errors; landmarks in the state, added, used and rejected by the gate, and their NIS;
-//               the velocity's sigma before the update (IMU frame) and whether the filter was settled
+//               the velocity's sigma before the update (IMU frame) and whether the filter was settled; the image
+//               center's offset from the calibration and its sigmas, px (0 when it is not estimated);
+//               the extrinsic's change from the calibration (rotation in the camera frame, deg; translation in
+//               the IMU frame, cm) and the rotation's sigmas, deg
 //   run.csv     initialization time and kind, images processed, divergence, and with
 //               EuRoC's state ground truth the initialization's errors against it
 
@@ -70,6 +76,7 @@ struct Args {
   double zupt_shake_px = filter::ZeroVelocityOptions{}.max_shake_px;
   double settled_velocity_sigma = filter::MsckfOptions{}.settled_velocity_sigma;
   double settled_travel_m = filter::MsckfOptions{}.settled_travel_m;
+  double image_center_sigma = filter::StateOptions{}.image_center_sigma;
   std::string bias = "zero", init = "estimate", out = "msckf_run_out";
   double imu_noise_scale = 1.0, pixel_sigma = 1.0;
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
@@ -179,6 +186,7 @@ filter::MsckfOptions filterOptions(const Sequence& s, const Args& a) {
   options.settled_velocity_sigma = a.settled_velocity_sigma;
   options.settled_travel_m = a.settled_travel_m;
   options.state.fej = a.fej;
+  options.state.image_center_sigma = a.image_center_sigma;
   options.zero_velocity.enabled = a.zupt;
   options.zero_velocity.max_shake_px = a.zupt_shake_px;
   options.update.min_baseline_m = a.min_baseline_m;
@@ -193,6 +201,23 @@ Eigen::Matrix<double, 7, 7> calibrationCovariance() {
   return sd.cwiseAbs2().asDiagonal();
 }
 
+// The image center's offset and its two sigmas, px.
+void writeImageCenter(std::ostream& csv, const filter::FilterState& s) {
+  const int c = s.imageCenterIndex();
+  Eigen::Vector2d sigma = Eigen::Vector2d::Zero();
+  if (c >= 0) sigma = s.P.diagonal().segment<2>(c).cwiseSqrt();
+  csv << ',' << s.image_center_offset.x() << ',' << s.image_center_offset.y() << ',' << sigma.x() << ',' << sigma.y();
+}
+
+// The extrinsic's change from the calibration: Log(R_calib^T R) in the camera frame, deg, and the translation in the
+// IMU frame, cm; then the rotation's sigmas, deg.
+void writeExtrinsic(std::ostream& csv, const filter::FilterState& s, const Sophus::SE3d& T_IC_calib) {
+  const Eigen::Vector3d turn = (T_IC_calib.so3().inverse() * s.R_IC).log() * 180.0 / M_PI;
+  const Eigen::Vector3d shift = 100.0 * (s.p_IC - T_IC_calib.translation());
+  const Eigen::Vector3d sigma = s.P.diagonal().segment<3>(s.extrinsicIndex()).cwiseSqrt() * 180.0 / M_PI;
+  for (const Eigen::Vector3d& v : {turn, shift, sigma}) csv << ',' << v.x() << ',' << v.y() << ',' << v.z();
+}
+
 void writeFrame(std::ostream& csv, double t, const filter::FrameResult& r, const eval::TrajectoryNeesSample& nees) {
   const filter::UpdateStats& u = r.update;
   csv << t << ',' << u.features << ',' << u.used << ',' << u.rejected_triangulation << ',' << u.rejected_chi2 << ','
@@ -201,7 +226,7 @@ void writeFrame(std::ostream& csv, double t, const filter::FrameResult& r, const
       << ',' << nees.attitude.yaw << ',' << nees.attitude.tilt_error * 180.0 / M_PI << ','
       << nees.attitude.yaw_error * 180.0 / M_PI << ',' << r.landmarks.in_state << ',' << r.landmarks.added << ','
       << r.landmarks.used << ',' << r.landmarks.rejected_chi2 << ',' << r.landmarks.nis << ','
-      << r.velocity_sigma << ',' << r.settled << '\n';
+      << r.velocity_sigma << ',' << r.settled;
 }
 
 bool diverged(const filter::FilterState& s) {
@@ -217,7 +242,9 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
   std::ofstream csv(fs::path(a.out) / "frames.csv");
   csv << "t,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms,zero_velocity,"
          "nees_ori,nees_pos,nees_tilt,nees_yaw,tilt_err_deg,yaw_err_deg,"
-         "landmarks,landmarks_added,landmarks_used,landmarks_rejected,landmark_nis,velocity_sigma,settled\n"
+         "landmarks,landmarks_added,landmarks_used,landmarks_rejected,landmark_nis,velocity_sigma,settled,"
+         "center_dx,center_dy,center_sigma_x,center_sigma_y,"
+         "ext_rx,ext_ry,ext_rz,ext_dx,ext_dy,ext_dz,ext_sigma_rx,ext_sigma_ry,ext_sigma_rz\n"
       << std::setprecision(15);
   eval::TrajectoryNees nees(a.gt.empty() ? eval::Trajectory{} : eval::readEurocGroundTruth(a.gt));
   eval::Trajectory est;
@@ -235,6 +262,9 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
     const filter::FrameResult result = msckf.addImage(tf.t, obs);
     const double t_pose = tf.t + msckf.state().t_d;
     writeFrame(csv, tf.t, result, nees.evaluate(t_pose, result.T_GI, result.cov_pose).value_or(kNoNees));
+    writeImageCenter(csv, msckf.state());
+    writeExtrinsic(csv, msckf.state(), T_IC);
+    csv << '\n';
     ++images;
     if ((div = diverged(msckf.state()))) break;
     est.push_back({t_pose, result.T_GI});
@@ -301,6 +331,7 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--clones") a.clones = std::stoi(next());
     else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
     else if (arg == "--settled-travel") a.settled_travel_m = std::stod(next());
+    else if (arg == "--image-center-sigma") a.image_center_sigma = std::stod(next());
     else if (arg == "--landmarks") a.landmarks = std::stoi(next());
     else if (arg == "--landmark-drift") a.landmark_drift_px = std::stod(next());
     else if (arg == "--min-baseline") a.min_baseline_m = std::stod(next());
