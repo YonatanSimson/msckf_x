@@ -1,5 +1,6 @@
 #pragma once
 
+#include "msckf/filter/landmark_error.h"
 #include "msckf/filter/msckf.h"
 #include "msckf/sim/simulator.h"
 
@@ -10,11 +11,18 @@
 
 namespace msckf::filter {
 
+/// Where the initial state of a simulated run comes from.
+enum class SimStart {
+  kDrawn,      ///< the truth, minus errors drawn from the claimed covariance
+  kStatic,     ///< static initialization on the second before t_start; throws when the device moves there
+  kEstimated,  ///< msckf_run's initialization from t_start on, at rest or in motion
+};
+
 // How a simulated filter run starts: at the true state at the first frame at
 // or after t_start, minus an error drawn from the initial covariance (so the
 // NEES of a Monte Carlo set is meaningful). The same for the calibration, and
 // for the image center when options.state estimates it, with its sigma there.
-// With static_start it starts from static initialization instead, as a real device at rest does.
+// The other starts estimate it from the data, as a real device does.
 struct SimRunConfig {
   double t_start = 1.0;
   double sigma_theta = 0.5 * M_PI / 180.0;  // rad, each axis
@@ -26,10 +34,10 @@ struct SimRunConfig {
   double sigma_ext_p = 0.01;                    // m
   double sigma_td = 0.005;                      // s
   bool perturb = true;  // draw the initial errors; false starts at the truth
-  /// Static initialization on the second before t_start; throws when the device moves there. Its position and yaw are
-  /// the true ones, its accelerometer bias prior is off by a draw with static_acc_bias_sigma.
-  bool static_start = false;
+  /// The estimated starts get the true position and yaw, and bias priors that are off by a draw with the sigmas below.
+  SimStart start = SimStart::kDrawn;
   double static_acc_bias_sigma = 0.1;  // m/s^2, msckf_run's for an unknown bias
+  double gyro_bias_sigma = 0.01;       // rad/s, kEstimated only; the start is told 0.1, as in msckf_run
   uint64_t seed = 1;
 };
 
@@ -54,6 +62,8 @@ struct SimEpoch {
   Matrix15d Phi = Matrix15d::Identity();
   int observations = 0;  // in the image
   UpdateStats update;
+  std::vector<LandmarkError> landmarks;
+  bool straight_travel = false;  // FrameResult::straight_travel
   double time_ms = 0.0;
 };
 

@@ -6,7 +6,8 @@
 //
 //   dynamic_init_eval euroc --euroc DIR --cam camN [--camchain YAML] --gt GT.csv --tracks TRACKS.csv
 //                           [--imu-yaml YAML] [--bias gt|gyro-gt|acc-gt|zero] --out DIR
-//   dynamic_init_eval sim --scenario handheld|cart|fast_rotation [--seeds N] --out DIR
+//   dynamic_init_eval sim --scenario handheld|cart|fast_rotation|car|survey [--seeds N] [--first-seed S]
+//                         [--sim-camera NAME] [--landmark-density K] [--sim-gyro-bias-error S] [--sim-acc-bias-error S] --out DIR
 //
 // --refine always|fallback|never: the retry pipeline's refinement policy
 // (InitRefinementPolicy); --linear-cov-scale: variance factor of the linear
@@ -14,6 +15,7 @@
 // variant (linear solution + linearHandoff covariance, scale gate).
 // --gyro-bias-sigma, --acc-bias-sigma: the retry pipeline's bias prior
 // (rad/s, m/s^2; default: the pipeline's, a prior calibration).
+// --min-window S: length of the retry pipeline's first window.
 // --restart S: after a failed retry, start the pipeline again every S s
 // until it succeeds ("restart" rows: window = time from the start to init).
 // euroc also writes trace.csv (TraceLog): per frame of every pipeline run,
@@ -36,7 +38,8 @@
 // image centre.
 //
 // sim: the simulator's scenarios, with --seeds seeds (default 10), observation
-// bearings unprojected from the noisy pixels, biases known.
+// bearings unprojected from the noisy pixels. The bias prior is the truth, off by a draw with the --sim-*-bias-error
+// sigmas (rad/s, m/s^2; default 0: known). The camera is the scenario's own unless --sim-camera names one.
 //
 // Common options: --segment S (10), --windows 0.1,0.2,0.3,0.5,0.75,1.0.
 //
@@ -80,6 +83,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -94,15 +98,17 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 void usage() {
   std::cerr << "usage: dynamic_init_eval euroc --euroc DIR --cam camN [--camchain YAML] --gt GT.csv "
                "--tracks TRACKS.csv [--bias gt|zero] --out DIR\n"
-               "       dynamic_init_eval sim --scenario handheld|cart|fast_rotation [--seeds N] --out DIR\n"
-               "       common: [--segment S] [--windows 0.1,0.2,...]\n";
+               "       dynamic_init_eval sim --scenario handheld|cart|survey|fast_rotation [--seeds N] --out DIR\n"
+               "         [--first-seed N] [--sim-camera euroc|fisheye150] [--landmark-density X]\n"
+               "         [--sim-gyro-bias-error RAD_S] [--sim-acc-bias-error M_S2]\n"
+               "       common: [--segment S] [--windows 0.1,0.2,...] [--min-window S]\n";
 }
 
 struct Args {
   std::string mode, euroc, cam = "cam0", camchain, gt, tracks, imu_yaml, bias = "gt", scenario = "handheld", out;
   double segment = 10.0;
   std::vector<double> windows{0.1, 0.2, 0.3, 0.5, 0.75, 1.0};
-  int seeds = 10;
+  int seeds = 10, first_seed = 1;
   double imu_noise_scale = 1.0;  // multiplies the IMU noise densities (real-data inflation)
   double pixel_sigma = 1.0;      // px, bearing noise at the image centre
   InitRefinementPolicy refine = InitRefinementPolicy::kAlways;  // retry rows (--refine always|fallback|never)
@@ -112,7 +118,11 @@ struct Args {
   double triplet_weight = FeaturelessInitConfig{}.triplet_weight;               // --triplet-weight
   double triplet_parallax = FeaturelessInitConfig{}.triplet_min_parallax_deg;   // --triplet-parallax (deg)
   double sim_pixel_noise = -1.0;  // sim: override SimConfig::pixel_noise (px) when >= 0 (--sim-pixel-noise)
+  std::string sim_camera;         // sim: empty: scenarioCamera (--sim-camera)
+  double landmark_density = 1.0;  // sim: times the scenario's (--landmark-density)
+  double sim_gyro_bias_error = 0.0, sim_acc_bias_error = 0.0;  // sim: sigma of the prior's error (rad/s, m/s^2)
   double still_noise_px = 0.0;  // sim: its pixel noise (see evaluateRetry)
+  double min_window = DynamicInitConfig{}.min_window;  // s, of the retry rows
   double restart = 0.0;  // s; > 0: after a failed retry, start again every `restart` s ("restart" rows)
   double min_excitation = DynamicInitConfig{}.linear.min_acc_excitation;  // m/s^2 (the pipeline's: 0, see scale gate)
 };
@@ -477,6 +487,7 @@ void evaluateRetry(RunLog& log, TraceLog* trace, const std::string& seq, double 
   const double restart = args.restart;
   DynamicInitConfig cfg;
   cfg.refine = args.refine;
+  cfg.min_window = args.min_window;
   cfg.linear_covariance_scale = args.linear_covariance_scale;
   cfg.linear = lin_cfg;
   cfg.refinement.bearing_sigma = bearing_sigma;
@@ -655,7 +666,7 @@ int runEuroc(const Args& a) {
 
 int runSim(const Args& a) {
   const Scenario scenario = parseScenario(a.scenario);
-  const CameraModelPtr camera = simulatedCamera();
+  const CameraModelPtr camera = a.sim_camera.empty() ? scenarioCamera(scenario) : parseCamera(a.sim_camera);
   const double fx = camera->params()(0);
   FeaturelessInitConfig lin_cfg;
   lin_cfg.min_acc_excitation = a.min_excitation;
@@ -665,10 +676,11 @@ int runSim(const Args& a) {
   fs::create_directories(a.out);
   RunLog log(fs::path(a.out) / "runs.csv");
   int runs = 0;
-  for (int seed = 1; seed <= a.seeds; ++seed) {
+  for (int seed = a.first_seed; seed < a.first_seed + a.seeds; ++seed) {
     SimConfig c = defaultSimConfig(scenario);
     c.duration = 6.0 * a.segment + DynamicInitConfig{}.max_window + 2.0;
     c.seed = static_cast<uint64_t>(seed);
+    scaleLandmarkDensity(c, a.landmark_density);
     if (a.sim_pixel_noise >= 0.0) c.pixel_noise = a.sim_pixel_noise;
     const Simulator sim(c, makeScenario(scenario, c.duration + 1.0, static_cast<uint64_t>(seed)), camera);
     const SimData data = sim.run();
@@ -683,6 +695,11 @@ int runSim(const Args& a) {
       }
       all.push_back(std::move(fr));
     }
+    std::mt19937_64 rng(static_cast<uint64_t>(1000 + seed));
+    std::normal_distribution<double> n01(0.0, 1.0);
+    const auto draw = [&](double sigma) -> Eigen::Vector3d {
+      return sigma * Eigen::Vector3d(n01(rng), n01(rng), n01(rng));
+    };
     const std::string seq = a.scenario + "/seed" + std::to_string(seed);
     const TruthFn truth_for = [&](const std::vector<double>& times) -> std::optional<Truth> {
       if (times.empty()) return std::nullopt;
@@ -703,16 +720,18 @@ int runSim(const Args& a) {
     sim_args.still_noise_px = c.pixel_noise;
     const double max_retry = DynamicInitConfig{}.max_window;
     for (double t0 = 0.5; t0 + max_retry < c.duration - 0.5; t0 += a.segment) {
-      // Biases known: the truth at t0 (turn-on bias plus walk).
+      // The prior: the truth at t0 (turn-on bias plus walk), off by the errors asked for.
       const GroundTruth& g0 = data.imu_truth[static_cast<size_t>(std::lround(t0 * c.imu_rate))];
+      const Eigen::Vector3d bg = g0.gyro_bias - draw(a.sim_gyro_bias_error);
+      const Eigen::Vector3d ba = g0.acc_bias - draw(a.sim_acc_bias_error);
       for (double w : a.windows) {
         const std::vector<InitFrame> win = windowFrames(all, t0, w);
         if (win.size() < 2) continue;
-        evaluateWindow(log, seq, t0, w, data.imu, win, T_IC, g0.gyro_bias, g0.acc_bias, c.imu_noise, bearing_sigma,
+        evaluateWindow(log, seq, t0, w, data.imu, win, T_IC, bg, ba, c.imu_noise, bearing_sigma,
                        truth_for, lin_cfg, a.linear_covariance_scale);
         ++runs;
       }
-      evaluateRetry(log, nullptr, seq, t0, t0, data.imu, all, T_IC, g0.gyro_bias, g0.acc_bias, c.imu_noise,
+      evaluateRetry(log, nullptr, seq, t0, t0, data.imu, all, T_IC, bg, ba, c.imu_noise,
                     bearing_sigma, fx, truth_for, {}, lin_cfg, sim_args);
     }
   }
@@ -744,6 +763,11 @@ int main(int argc, char** argv) {
       else if (arg == "--imu-yaml") a.imu_yaml = next();
       else if (arg == "--bias") a.bias = next();
       else if (arg == "--scenario") a.scenario = next();
+      else if (arg == "--first-seed") a.first_seed = std::stoi(next());
+      else if (arg == "--sim-camera") a.sim_camera = next();
+      else if (arg == "--landmark-density") a.landmark_density = std::stod(next());
+      else if (arg == "--sim-gyro-bias-error") a.sim_gyro_bias_error = std::stod(next());
+      else if (arg == "--sim-acc-bias-error") a.sim_acc_bias_error = std::stod(next());
       else if (arg == "--seeds") a.seeds = std::stoi(next());
       else if (arg == "--imu-noise-scale") a.imu_noise_scale = std::stod(next());
       else if (arg == "--gyro-bias-sigma") a.gyro_bias_sigma = std::stod(next());
@@ -751,6 +775,7 @@ int main(int argc, char** argv) {
       else if (arg == "--pixel-sigma") a.pixel_sigma = std::stod(next());
       else if (arg == "--min-excitation") a.min_excitation = std::stod(next());  // linear step's accelerometer gate
       else if (arg == "--segment") a.segment = std::stod(next());
+      else if (arg == "--min-window") a.min_window = std::stod(next());
       else if (arg == "--restart") a.restart = std::stod(next());
       else if (arg == "--triplets") a.triplets = true;
       else if (arg == "--sim-pixel-noise") a.sim_pixel_noise = std::stod(next());

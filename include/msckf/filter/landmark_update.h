@@ -3,6 +3,7 @@
 #include "msckf/camera/camera_model.h"
 #include "msckf/filter/feature_update.h"
 #include "msckf/filter/filter_state.h"
+#include "msckf/filter/landmark_selection.h"
 
 #include <vector>
 
@@ -18,6 +19,7 @@ struct LandmarkOptions {
   /// drifting track as independent evidence in every image, and gets too sure of its yaw. Approximate: converted to
   /// an angle at the image center, and taken as seen from the anchor, so too large once the camera has come closer.
   double drift_px = 0.0;
+  LandmarkSelection selection;      ///< of the points that join
   double max_depth_change = 0.3;    ///< with FEJ: relative change of rho from its first estimate that removes one
 };
 

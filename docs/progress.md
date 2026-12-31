@@ -1,6 +1,6 @@
 # Progress
 
-Updated 2026-12-30. Details and reasons: [`mono-msckf-plan.md`](mono-msckf-plan.md).
+Updated 2026-12-31. Details and reasons: [`mono-msckf-plan.md`](mono-msckf-plan.md).
 
 **Goal (2026-12-30):** equal or better than OpenVINS, then on to stage 4 (pose graph, loop closure). Beating OpenVIO would
 be nice but is not needed.
@@ -118,12 +118,13 @@ than half of its lost features again.
   |---|---:|---:|---:|
   | Handheld | 4.8 to **2.8 cm** | 3.3 | 2.9 |
   | Fast rotation | 8.0 to **6.5 cm** | **4.2, fails** (6.5 before) | **3.7, fails** (4.4 before) |
-  | Survey cart, reported only, new start (below) | **0.39 m** | 31.6 | 7.3 |
+  | Survey cart, reported only, EuRoC's camera | 0.39 m | 31.6 | 7.3 |
+  | Survey cart, reported only, 1080p fisheye (since 2026-12-31) | **0.05 m** | 7.6 | 3.0 |
 
 - [ ] **The simulated survey cart, before stage 4.** There is no recorded cart data yet, so this is simulation only
   - [x] Start from static initialization, as a real cart at rest (`msckf_sim_eval --static-start`, the gate's cart). Before,
     it started with a drawn velocity error, and that caused the runaway runs. 50 runs, 60 s, about 45 m. "Too sure from":
-    when the position NEES leaves its band, after the start (`stage3_sim`):
+    when the position NEES leaves its band, after the start (`stage3_sim`, still with EuRoC's camera):
 
     | Start | Setting | Position RMSE | Median | Worst | Position NEES (3 is right) | Too sure from |
     |---|---|---:|---:|---:|---:|---:|
@@ -137,7 +138,113 @@ than half of its lost features again.
     far: 14 of 50 runs end more than 5 m off
   - Landmarks without FEJ are too sure in every scenario (position NEES 26 handheld, 45 fast rotation). With FEJ, once
     settled, handheld is honest (3.3)
-  - To do: find why FEJ goes wrong on the cart after 13 s, then what the landmarks add
+  - [x] What the straight does to the biases. At rest the gyro bias is found, but a horizontal accelerometer bias looks
+    like a tilt (0.1 m/s² like 0.58 degrees) until the first turn. With the biases nearly known at the start (20 runs):
+    FEJ without landmarks 7.5 to 1.7 m, defaults 0.27 to 0.28 m. So the hidden biases explain most of what goes wrong with FEJ
+    alone, but not why the defaults are too sure
+  - [x] Which landmarks do the harm: **the ones near the direction of travel, which barely move in the image.** 50 runs,
+    60 s, all with the defaults otherwise (`stage3_sim_landmarks --lens euroc`, 22 settings; the main ones here):
+
+    | Landmarks | Position RMSE | Worst | Position NEES (3 is right) | Too sure from |
+    |---|---:|---:|---:|---:|
+    | Defaults (50, the oldest tracks first) | 0.39 m | 1.94 m | 31.6 | 7.5 s |
+    | Any 20 | 0.28 m | 0.95 m | 22.5 | 8.2 s |
+    | None within 30 degrees of travel | 0.18 m | 0.50 m | 6.5 | 25.1 s |
+    | Only those that moved 20 px or more in the window | 0.17 m | 0.36 m | 5.3 | 12.8 s |
+    | Only those that moved 40 px or more | 0.82 m | 4.87 m | 19.9 | 19.1 s |
+    | The 20 that moved most | 0.17 m | 0.41 m | 5.4 | 13.1 s |
+    | The 30 that moved most | 0.16 m | 0.42 m | 7.2 | 13.6 s |
+    | Straight travel: no new landmarks within 20 degrees | 0.21 m | 0.68 m | 10.5 | 8.9 s |
+    | Straight travel: ignore all features within 20 degrees | 0.16 m | 0.53 m | 10.3 | 13.7 s |
+    | Straight travel: ignore all within 30 degrees | 0.21 m | 0.94 m | 6.1 | 25.6 s |
+    | **Ignore all within 20 degrees, and the 30 that moved most** | **0.16 m** | **0.35 m** | 6.7 | 23.5 s |
+
+    - It is not that fewer landmarks are held: the 30 degree rule holds 44 on the straight, the defaults 24
+    - Movement is counted without the camera's rotation. A fixed limit is risky (40 px), a preference needs none. On real
+      recordings a fixed parallax limit was already worse (Dropped, below)
+    - 22 settings on the same 50 runs: small differences between the best may be luck
+    - Not explained: 10 degrees is worse than the defaults (0.53 m), and the landmarks near the direction of travel look
+      honest one by one
+    - Not solved: the NEES is still about twice what it should be. With the best setting it builds up after the straight
+  - [x] **Straight travel is a third motion state,** next to standing still (zero-velocity update) and any other motion.
+    `StraightTravelDetector`: net rotation and speed change over 1 s, from the IMU, with other limits to enter than to
+    leave. The direction of travel and the camera model give the circle to ignore. In a 40 s simulated run it held on over
+    95 % of the cruising part of the straights and never in the U-turn. Off by default (`msckf_sim_eval --travel-cone`)
+  - [x] Driving backwards: features move towards the travel point instead of away from it. No scenario had this. New:
+    `msckf_sim_eval --rear-camera`, the same drives seen by a camera that looks back. 50 runs, 60 s
+    (`stage3_sim_landmarks --lens euroc --camera rear`):
+
+    | Landmarks | RMSE, forwards / backwards | Worst | Position NEES (3 is right) | Too sure from |
+    |---|---:|---:|---:|---:|
+    | Defaults | 0.39 / **0.14 m** | 1.94 / 0.35 m | 31.6 / **4.3** | 7.5 / 26.2 s |
+    | The 30 that moved most | 0.16 / 0.13 m | 0.42 / 0.34 m | 7.2 / 5.4 | 13.6 / 25.8 s |
+    | Ignore all within 20 degrees | 0.16 / 0.13 m | 0.53 / 0.28 m | 10.3 / 4.7 | 13.7 / 26.1 s |
+    | Both | 0.16 / 0.13 m | 0.35 / 0.33 m | 6.7 / 6.5 | 23.5 / 25.4 s |
+
+    - **Backwards the defaults are fine,** though more of their landmarks are near the direction of travel. The new settings
+      change little there
+    - So being near the direction of travel is not the harm in itself. Likely it is joining there: backwards a point joins
+      close by, after a large movement, and its depth is known to 0.7 %. Forwards it joins far off with a poor depth, which
+      FEJ then freezes. Not shown yet. To test: let a landmark join by how well its depth is known (item 5 below)
+  - [x] **With the camera meant for the cart** (150 degrees across, equidistant, 1920 x 1080, 1 px of noise) **the defaults
+    are off by 0.06 m instead of 0.39 m.** All of the above used EuRoC's lens (752 x 480, 93 degrees). The scene is thinned
+    so both see about as many points (`stage3_sim_landmarks`). 50 runs, 60 s. It is now the camera of the simulated cart:
+
+    | Lens | Landmarks | RMSE, forwards / backwards | Worst | Position NEES (3 is right) | Too sure from |
+    |---|---|---:|---:|---:|---:|
+    | EuRoC | defaults | 0.39 / 0.14 m | 1.94 / 0.35 m | 31.6 / 4.3 | 7.5 / 26.2 s |
+    | Fisheye 752 x 480 | defaults | 0.17 m / not run | 0.66 m | 24.2 | 12.1 s |
+    | Fisheye 1080p | defaults | **0.06** / 0.07 m | 0.19 / 0.15 m | 7.7 / 6.8 | 17.1 / 25.4 s |
+    | Fisheye 1080p | the 30 that moved most | 0.06 / 0.07 m | 0.18 / 0.23 m | 4.7 / 8.0 | 25.3 / 25.4 s |
+    | Fisheye 1080p | ignore all within 20 degrees | **0.04** / 0.06 m | 0.10 / 0.19 m | 6.1 / 6.3 | 25.2 / 25.5 s |
+    | Fisheye 1080p | both | 0.07 / 0.06 m | 0.15 / 0.33 m | 6.7 / 5.7 | 25.3 / 25.8 s |
+    | 4K, best case | defaults | 0.08 m / not run | 0.50 m | 6.4 | 24.9 s |
+    | 4K, best case | ignore all within 20 degrees | 0.04 m / not run | 0.19 m | 4.6 | 25.4 s |
+
+    - The wide view alone more than halves the error, with coarser pixels than EuRoC's. The finer pixels bring the rest
+    - The view matters more than the choice of landmarks. Ignoring the 20 degrees still helps forwards, and the filter then
+      stays honest on the whole first straight
+    - Left: too sure from about 25 s on, around the first turn, in every setting that is honest until then
+    - 4K is simulated as 1080p with 0.5 px of noise, so with a tracker as good in 4K pixels. The median halves (0.04 to
+      0.02 m with the defaults), but the RMSE does not fall: one run (15) is 0.50 m off,
+      the next worst 0.06 m. Run 15 is the worst at 1080p too (0.19 m)
+    - The simulated tracker is as good at every pixel. A real fisheye is less sharp at the edge
+  - [ ] Our pixel limits (tracker checks, grid, the stop detector's 3 px and 0.7 px) were chosen on images 640 to 752 wide.
+    Check them, and the tracker's time, at 1080p and 4K before the first real recording
+  - [x] **A whole survey: 0.19 m off after 11 minutes and 485 m, from a moving start 0.14 m.** New scenario `survey`:
+    20 m x 20 m, 21 passes 0.9 to 1.1 m apart, 1 m/s, 0.5 m/s in the turns, at rest only at the start. The turns follow a
+    bicycle model (wheelbase 1 m, 45 degrees of steering, IMU 0.5 m before the rear axle: assumed), swing out first, and
+    leave the area by 1 m at most. Everything changes smoothly. The defaults, 20 runs
+    (`stage3_sim_landmarks --scenario survey --start rest|moving --only defaults --runs 20`, `plot_survey_path`):
+
+    | Start | RMSE at the end | Worst | Position NEES, whole run (3 is right) | Too sure from |
+    |---|---:|---:|---:|---:|
+    | At rest | 0.19 m | 0.34 m | 5.8 | 21.9 s |
+    | Moving, 8 s into the drive | 0.14 m | 0.26 m | 4.5 | the start |
+
+    - From rest the error is 0.22 m after the first pass, 0.10 m at 60 s, and grows slowly from there. The first turn
+      brings the orientation error from 0.9 to 0.1 degrees: it separates the tilt from the accelerometer bias
+    - A moving start is too sure at first (position NEES 19 at 20 s) and recovers: 5.4 at 120 s, 3.3 at the end
+    - 20 runs: the difference between the two starts may be luck
+    - The scoring puts the start in the simulation's frame. The filter's own origin and heading are arbitrary
+  - [x] The start alone, at rest and moving (`stage1b_survey_start --min-window 0.5|1.25`, 100 drives, 700 starts, biases
+    off by 0.01 rad/s and 0.1 m/s²). The filter starts on 0.5 s of data at least; 1.25 s was tried:
+
+    | The cart is | Success in 5 s, 0.5 / 1.25 s | Time, median | Speed error, median | Worst | Off by more than 20 % |
+    |---|---:|---:|---:|---:|---:|
+    | At rest | 100 / 100 % | 0.5 / 1.25 s | 0 / 0 | 0 / 0.02 m/s | 0 / 0 % |
+    | On a pass | 95 / 92 % | 1.0 / 1.5 s | 0.055 / 0.034 m/s | 1.03 / 0.38 m/s | 13 / **6 %** |
+    | In or near a turn | 95 / 93 % | 1.0 / 1.25 s | 0.037 / 0.025 m/s | 0.24 / 0.26 m/s | 16 / **6 %** |
+
+  - [ ] 1.25 s for the first window: test it on the real recordings, where it delays every start
+  - [ ] Why the filter gets too sure in the first turn, and after a moving start. Not needed for stage 4: the pose graph
+    needs the uncertainty of each step between keyframes. Measure that there
+  - [ ] The cart's real wheelbase, steering limit and camera position
+  - [ ] The same settings on EuRoC, TUM-VI, UZH-FPV and LaMAria, before any of it becomes a default. Needs the options in
+    `msckf_run`. Log how often the state holds and how many features are left
+  - [ ] If the state flickers or misses straights there: one Viterbi decision between the three states, where the price of
+    a switch is the hysteresis. Live it can only take the best state so far. It must match today's stop detector
+  - [ ] Find why FEJ without landmarks is still 3 times worse than neither, also with known biases
 - [ ] TUM-VI corridor2 and UZH-FPV indoor_45_9: 3.8x and 2.9x worse than with the old gated setting (one run each). Without
   FEJ and landmarks but with the new tracker and biases, corridor2 is 2.9x worse too, so there it is mostly not the
   landmarks. On indoor_45_9 it mostly is (2.4x in the same benchmark)
@@ -250,7 +357,8 @@ support is in.
    run exactly, so both are varied: IMU noise x0.9 and x1.1, and our detection grid (2 px) or OpenVINS's number of points
    (5 %). What still favors one side: our setting was chosen on the same recordings, partly on EuRoC. OpenVINS skips the
    first 15 to 40 s of the Machine Hall, as its launch file advises, and has no config of its own for LaMAria
-5. [ ] Choose landmarks by quality. Today the oldest tracks win. Spread them over the image, prefer a well-determined
+5. [ ] Choose landmarks by quality. Today the oldest tracks win. On the simulated cart those that moved most are better
+   (0.39 to 0.16 m, above); real recordings next. Spread them over the image, prefer a well-determined
    depth, keep some far ones for the heading. A landmark's first estimate is frozen for FEJ when it is added, at 1 degree
    of parallax or more, so a poor depth stays.
    - [ ] First measure how far depths move after that, against the parallax at the start

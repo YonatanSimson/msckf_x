@@ -32,6 +32,8 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 | 2026-10-19 | 3 | FEJ audit (equations and code, read-only): FEJ correct; its cost is the initialization transient frozen into the first clones (Stage 3 "FEJ audit"). Plan moved to `docs/`, equations document corrected (Section 7.9 added). Decision: FEJ off for the first test sweep | — |
 | 2026-12-30 | 3 | Goal check against OpenVINS passed, rule fixed before the runs: ATE 0.81x EuRoC, 0.58x TUM-VI, 0.92x UZH-FPV, 0.47x LaMAria, no recording lost (`progress.md`). The setting is now the default (`msckf_run`, the gates' front end). Still open: the simulation gate fails | 99b05cd |
 | 2026-12-30 | 3 | Decision: the simulated cart starts from static initialization, not from a drawn velocity error. With the defaults no run runs away any more (worst 273 to 1.9 m). Open: overconfident with landmarks (from 3.6 s) and with FEJ (from 13 s) | — |
+| 2026-12-31 | 3 | Decision: the simulated cart sees through a 150 degree equidistant fisheye at 1080p, not EuRoC's camera (0.39 to 0.06 m after 60 s). New `survey` scenario (20 m x 20 m, bicycle model), static and moving starts: 0.19 and 0.14 m after 485 m. Straight travel state and landmark selection rules built, off by default. `stage1b_dynamic_init`'s simulated cart changes camera too, so its older numbers are not comparable. Open: too sure from the first turn on | — |
+| 2026-12-31 | later | Decision: the odometry's origin and heading are arbitrary; it is judged by its drift from them only. The true position and heading belong to a multi-map phase, after the pose graph and loop closure of stage 4 | — |
 
 ### Handover (2026-12-26)
 

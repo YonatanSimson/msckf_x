@@ -4,6 +4,7 @@
 #include "msckf/filter/feature_update.h"
 #include "msckf/filter/filter_state.h"
 #include "msckf/filter/landmark_update.h"
+#include "msckf/filter/straight_travel.h"
 #include "msckf/filter/zero_velocity.h"
 
 #include <Eigen/Geometry>
@@ -11,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace msckf::filter {
@@ -21,6 +23,7 @@ struct MsckfOptions {
   UpdateOptions update;
   LandmarkOptions landmarks;
   ZeroVelocityOptions zero_velocity;
+  StraightTravelOptions straight_travel;
   int max_clones = 11;  // sliding window
   /// FEJ and new landmarks wait until the velocity was known this well (m/s, IMU frame) for a whole window. A filter
   /// that ran on the IMU alone corrects a large error at once; first estimates from before that would stay wrong.
@@ -47,6 +50,7 @@ struct FrameResult {
   Sophus::SE3d T_GI;           ///< IMU pose at the image time, after the update
   Eigen::Matrix<double, 6, 6> cov_pose = Eigen::Matrix<double, 6, 6>::Zero();  ///< its [dtheta, dp] covariance
   double velocity_sigma = 0.0;  ///< before the update (FilterState::bodyVelocitySigma)
+  bool straight_travel = false;  ///< travels straight at a constant speed (StraightTravelDetector)
   bool settled = true;          ///< velocity known and moved enough for FEJ and new landmarks
   double time_ms = 0.0;
 };
@@ -89,8 +93,12 @@ class Msckf {
   void updateTravel(double t_cam);
   void addMovingImage(double t_cam, const std::vector<FeatureTrack>& seen, FrameResult* result);
   bool holdStill(double t);
+  Eigen::Vector3d propagateTo(double t);
+  bool inIgnoredCone(const FeatureTrack& track) const;
+  std::vector<FeatureTrack> usableObservations(const std::vector<FeatureTrack>& seen) const;
   std::vector<FeatureTrack> takeLandmarkObservations(const std::vector<FeatureTrack>& seen, LandmarkStats* stats);
   void extendTracks(const std::vector<FeatureTrack>& seen);
+  std::set<int64_t> joiningTracks(double t_cam, int room) const;
   SpentTracks takeSpentTracks();
   void updateLandmarks(const std::vector<FeatureTrack>& observations, const std::vector<FeatureTrack>& candidates,
                        FrameResult* result);
@@ -102,6 +110,7 @@ class Msckf {
   std::vector<ImuSample> imu_;
   std::map<int64_t, FeatureTrack> tracks_;
   StationarityDetector stationarity_;
+  StraightTravelDetector straight_travel_;
   int settled_images_ = 0;  // in a row, up to now
   bool settled_;
   Eigen::AlignedBox3d travelled_;  // IMU positions since the start or the last stop

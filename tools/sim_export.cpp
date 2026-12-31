@@ -93,7 +93,7 @@ int run(const Args& a) {
   SimConfig c = defaultSimConfig(scenario);
   c.duration = a.duration;
   c.seed = a.seed;
-  const Simulator sim(c, makeScenario(scenario, c.duration + 1.0, a.seed), simulatedCamera());
+  const Simulator sim(c, makeScenario(scenario, c.duration + 1.0, a.seed), scenarioCamera(scenario));
   const SimData d = sim.run();
   const fs::path dir(a.out);
   fs::create_directories(dir);

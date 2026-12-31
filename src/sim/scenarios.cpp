@@ -1,9 +1,12 @@
 #include "msckf/sim/scenarios.h"
 
+#include "msckf/camera/kannala_brandt.h"
 #include "msckf/camera/pinhole_radtan.h"
+#include "msckf/sim/attitude.h"
 #include "msckf/sim/lissajous.h"
 #include "msckf/sim/simulator.h"
 #include "msckf/sim/spline.h"
+#include "msckf/sim/survey_path.h"
 #include "msckf/sim/time_warp.h"
 
 #include <algorithm>
@@ -18,10 +21,6 @@ namespace {
 
 constexpr double kFigure8Static = 2.0;  // s at rest before the figure-8
 constexpr double kFigure8Ramp = 2.0;    // s to reach full speed
-
-Sophus::SO3d fromRollPitchYaw(double roll, double pitch, double yaw) {
-  return Sophus::SO3d::rotZ(yaw) * Sophus::SO3d::rotY(pitch) * Sophus::SO3d::rotX(roll);
-}
 
 int numControlPoses(double duration, double knot_dt) {
   return static_cast<int>(std::ceil(duration / knot_dt)) + 4;
@@ -284,6 +283,7 @@ std::string toString(Scenario scenario) {
     case Scenario::kFastRotation: return "fast-rotation";
     case Scenario::kCar: return "car";
     case Scenario::kFigure8: return "figure8";
+    case Scenario::kSurvey: return "survey";
   }
   return "unknown";
 }
@@ -294,6 +294,7 @@ Scenario parseScenario(const std::string& name) {
   if (name == "fast_rotation") return Scenario::kFastRotation;
   if (name == "car") return Scenario::kCar;
   if (name == "figure8") return Scenario::kFigure8;
+  if (name == "survey") return Scenario::kSurvey;
   throw std::invalid_argument("unknown scenario " + name);
 }
 
@@ -303,13 +304,39 @@ CameraModelPtr simulatedCamera() {
   return std::make_shared<PinholeRadtan>(752, 480, k);
 }
 
+CameraModelPtr simulatedFisheye() {
+  constexpr int kWidth = 1920, kHeight = 1080;
+  constexpr double kHalfFov = 75.0 * M_PI / 180.0;
+  const double focal = 0.5 * kWidth / kHalfFov;
+  Eigen::VectorXd k = Eigen::VectorXd::Zero(KannalaBrandt::kNumParams);
+  k.head<4>() << focal, focal, 0.5 * (kWidth - 1), 0.5 * (kHeight - 1);
+  return std::make_shared<KannalaBrandt>(kWidth, kHeight, k);
+}
+
+CameraModelPtr scenarioCamera(Scenario scenario) {
+  return scenario == Scenario::kCart || scenario == Scenario::kSurvey ? simulatedFisheye() : simulatedCamera();
+}
+
+CameraModelPtr parseCamera(const std::string& name) {
+  if (name == "euroc") return simulatedCamera();
+  if (name == "fisheye150") return simulatedFisheye();
+  throw std::invalid_argument("unknown camera " + name);
+}
+
+void scaleLandmarkDensity(SimConfig& config, double scale) {
+  for (double* density : {&config.ground_density, &config.wall_density, &config.ceiling_density,
+                          &config.corridor_density, &config.corridor_road_density}) {
+    *density *= scale;
+  }
+}
+
 SimConfig defaultSimConfig(Scenario scenario) {
   SimConfig config;
   if (scenario == Scenario::kFigure8) {
     config.gyro_turn_on_sigma = 0.01;  // rad/s, ~0.6 deg/s
     config.acc_turn_on_sigma = 0.05;   // m/s^2
   }
-  if (scenario == Scenario::kCart) {
+  if (scenario == Scenario::kCart || scenario == Scenario::kSurvey) {
     config.ground_density = 1.0;
     config.wall_density = 1.0;
     config.ceiling_density = 0.0;
@@ -330,12 +357,15 @@ SimConfig defaultSimConfig(Scenario scenario) {
   return config;
 }
 
+Sophus::SO3d rearFacing(const Sophus::SO3d& R_IC) { return Sophus::SO3d::rotZ(M_PI) * R_IC; }
+
 TrajectoryPtr makeScenario(Scenario scenario, double duration, uint64_t seed) {
   switch (scenario) {
     case Scenario::kHandheld: return std::make_shared<SplineTrajectory>(makeHandheld(duration, seed));
     case Scenario::kCart: return std::make_shared<SplineTrajectory>(makeCart(duration, seed));
     case Scenario::kFastRotation: return std::make_shared<SplineTrajectory>(makeFastRotation(duration, seed));
     case Scenario::kCar: return std::make_shared<SplineTrajectory>(makeCar(duration, seed));
+    case Scenario::kSurvey: return std::make_shared<SplineTrajectory>(makeSurvey(duration, seed));
     case Scenario::kFigure8: {
       auto figure8 = std::make_shared<LissajousTrajectory>(LissajousConfig{}, duration);
       return std::make_shared<TimeWarpedTrajectory>(figure8, kFigure8Static, kFigure8Ramp);

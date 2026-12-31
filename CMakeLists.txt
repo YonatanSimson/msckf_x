@@ -33,10 +33,14 @@ add_library(msckf
   src/filter/filter_state.cpp
   src/filter/propagator.cpp
   src/filter/feature_update.cpp
+  src/filter/landmark_error.cpp
+  src/filter/landmark_selection.cpp
   src/filter/landmark_update.cpp
   src/filter/msckf.cpp
+  src/filter/straight_travel.cpp
   src/filter/zero_velocity.cpp
   src/filter/sim_run.cpp
+  src/filter/sim_start.cpp
   src/filter/observability.cpp
   src/imu/preintegration.cpp
   src/imu/propagation.cpp
@@ -50,6 +54,7 @@ add_library(msckf
   src/sim/scenarios.cpp
   src/sim/simulator.cpp
   src/sim/spline.cpp
+  src/sim/survey_path.cpp
   src/sim/time_warp.cpp
 )
 target_include_directories(msckf PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

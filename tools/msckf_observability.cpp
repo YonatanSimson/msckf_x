@@ -243,13 +243,14 @@ void analyzeRun(const FilterRun& run, const Args& a, std::ostream& csv) {
   }
 }
 
-std::vector<filter::SimEpoch> runFilter(const Simulator& sim, const SimData& d, const Variant& v) {
+std::vector<filter::SimEpoch> runFilter(const Simulator& sim, const CameraModelPtr& camera, const SimData& d,
+                                        const Variant& v) {
   filter::MsckfOptions options;
   options.state.fej = v.fej;
   options.update.pixel_noise = sim.config().pixel_noise;
   filter::SimRunConfig rc;
   rc.seed = 1000 + sim.config().seed;
-  return filter::runFilterOnSimulation(sim, simulatedCamera(), d, options, rc);
+  return filter::runFilterOnSimulation(sim, camera, d, options, rc);
 }
 
 int run(const Args& a) {
@@ -257,13 +258,13 @@ int run(const Args& a) {
   SimConfig c = defaultSimConfig(scenario);
   c.duration = a.duration + 2.0;
   c.seed = static_cast<uint64_t>(a.seed);
-  const CameraModelPtr camera = simulatedCamera();
+  const CameraModelPtr camera = scenarioCamera(scenario);
   const Simulator sim(c, makeScenario(scenario, c.duration + 1.0, 1), camera);
   const SimData d = sim.run();
   fs::create_directories(a.out);
   std::ofstream csv(fs::path(a.out) / "windows.csv");
   csv << "fej,t0,landmarks,unobservable,sv1,sv2,sv3,sv4,sv5,sv6,on_tx,on_ty,on_tz,on_yaw\n" << std::setprecision(6);
-  for (const Variant& v : kVariants) analyzeRun({c, d, *camera, runFilter(sim, d, v), v}, a, csv);
+  for (const Variant& v : kVariants) analyzeRun({c, d, *camera, runFilter(sim, camera, d, v), v}, a, csv);
   return 0;
 }
 

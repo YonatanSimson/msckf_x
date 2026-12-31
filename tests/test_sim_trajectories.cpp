@@ -158,5 +158,28 @@ TEST(TurnOnBias, DrawnPerRunWithTheConfiguredSigma) {
   EXPECT_NEAR(std::sqrt(ss_a / (3.0 * runs)) / c.acc_turn_on_sigma, 1.0, 0.1);
 }
 
+TEST(SimulatedFisheye, Sees150DegreesOverItsWidth) {
+  const CameraModelPtr camera = parseCamera("fisheye150");
+
+  Eigen::Vector3d left, right;
+  ASSERT_TRUE(camera->unproject({0.0, 539.5}, left));
+  ASSERT_TRUE(camera->unproject({1919.0, 539.5}, right));
+
+  EXPECT_NEAR(std::acos(left.dot(right)) * 180.0 / M_PI, 150.0, 0.5);
+}
+
+TEST(ScaleLandmarkDensity, ScalesTheNumberOfPoints) {
+  SimConfig full = defaultSimConfig(Scenario::kCart);
+  full.duration = 1.0;
+  SimConfig half = full;
+  scaleLandmarkDensity(half, 0.5);
+  const TrajectoryPtr path = makeScenario(Scenario::kCart, 2.0, 1);
+
+  const size_t all = Simulator(full, path, simulatedCamera()).run().landmarks.size();
+  const size_t thinned = Simulator(half, path, simulatedCamera()).run().landmarks.size();
+
+  EXPECT_NEAR(static_cast<double>(thinned) / static_cast<double>(all), 0.5, 0.02);
+}
+
 }  // namespace
 }  // namespace msckf

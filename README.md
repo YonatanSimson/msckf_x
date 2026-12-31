@@ -20,13 +20,15 @@ Each stage must pass a metric gate, on simulation and on real data, before the n
 | 3 | MSCKF back end: FEJ, online extrinsic and time offset, nullspace update | Core and long-lived landmarks implemented; simulation gate **fails** (see below) |
 | 4 | Pose graph and loop closure (GTSAM iSAM2) | Not started |
 | 5 | Optional GNSS factors | Not started |
+| After 4 | Multiple maps in one common frame (true position and heading) | Not planned in detail yet |
 
 **Stage 3, current results (simulation, 50 runs × 60 s, 1 px noise, default setting):**
 - **Handheld motion:** passes. Orientation / position NEES are inside the χ² band in 98 / 99 % of epochs. Final error 2.8 cm.
 - **Fast rotation:** 6.5 cm, but too sure of its position (mean NEES 4.2 instead of 3) and of the camera's position in the
   IMU frame (3.7). This fails the gate.
-- **Survey cart (simulation, reported only):** 0.39 m off after 60 s (RMSE, about 45 m driven), worst of 50 runs 1.9 m.
-  Started at rest, as a real cart would. From 7.5 s on the filter is too sure of its position.
+- **Survey cart (simulation, reported only):** 0.19 m off (RMSE, 20 runs, worst 0.34 m) after a survey of 20 m x 20 m:
+  485 m in 11 minutes, 150 degree fisheye at 1080p, started at rest. From about 22 s on the filter is too sure of its
+  position.
 
 **Real data (54 recordings of EuRoC, TUM-VI, UZH-FPV and LaMAria):** none lost, with the default setting or without FEJ.
 
@@ -83,7 +85,7 @@ flights.
 - [x] Goal check against OpenVINS passed: ATE 0.81x on EuRoC, 0.58x on TUM-VI, 0.92x on UZH-FPV, 0.47x on LaMAria
   ([`progress.md`](docs/progress.md))
 - [x] Make the checked setting the default
-- [ ] Why landmarks and FEJ make the filter too sure on the simulated cart
+- [ ] Why the filter gets too sure on the simulated survey, from the first turn on (does not hold up stage 4)
 - [ ] Stage 4
 
 Every sequence: [`results.md`](docs/results.md). Caveats and the full to-do list: [`progress.md`](docs/progress.md).

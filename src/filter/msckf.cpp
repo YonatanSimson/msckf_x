@@ -35,7 +35,7 @@ InitFrame bearings(const std::vector<FeatureTrack>& seen, double t_imu) {
 Msckf::Msckf(CameraModelPtr camera, const ImuInitState& init, const Sophus::SO3d& R_IC, const Eigen::Vector3d& p_IC,
              double t_d, const Eigen::Matrix<double, 7, 7>& calib_cov, const MsckfOptions& options)
     : camera_(std::move(camera)), options_(options), state_(init, R_IC, p_IC, t_d, options.state, calib_cov),
-      stationarity_(options.zero_velocity, pixelsPerRadian(*camera_)),
+      stationarity_(options.zero_velocity, pixelsPerRadian(*camera_)), straight_travel_(options.straight_travel),
       settled_(std::isinf(options.settled_velocity_sigma) && options.settled_travel_m <= 0.0),
       travelled_(init.nav.p_GI), has_travelled_(options.settled_travel_m <= 0.0), last_image_time_(init.t - t_d) {}
 
@@ -48,6 +48,7 @@ FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>&
   if (options_.zero_velocity.enabled) stationarity_.addFrame(bearings(seen, t_cam + state_.t_d));
   if (options_.zero_velocity.enabled && holdStill(t_cam + state_.t_d)) {
     result.zero_velocity = true;
+    straight_travel_.stop();
     travelled_ = Eigen::AlignedBox3d(state_.nav.p_GI);
     result.velocity_sigma = state_.bodyVelocitySigma();
     result.T_GI = Sophus::SE3d(state_.nav.R_GI, state_.nav.p_GI);
@@ -58,6 +59,7 @@ FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>&
   last_image_time_ = t_cam;
   if (!settled_) state_.resetFirstEstimates();
   result.settled = settled_;
+  result.straight_travel = straight_travel_.isStraight();
   result.landmarks.in_state = static_cast<int>(state_.landmarks().size());
   trimImu();
   result.time_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -66,13 +68,13 @@ FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>&
 
 void Msckf::addMovingImage(double t_cam, const std::vector<FeatureTrack>& seen, FrameResult* result) {
   // 1. Propagate and clone.
-  const Eigen::Vector3d omega = propagate(state_, imu_, t_cam + state_.t_d, options_.noise);
+  const Eigen::Vector3d omega = propagateTo(t_cam + state_.t_d);
   state_.addClone(t_cam, omega);
   result->velocity_sigma = state_.bodyVelocitySigma();
   updateSettled(t_cam, result->velocity_sigma);
 
   // 2. Landmarks and tracks.
-  const std::vector<FeatureTrack> of_landmarks = takeLandmarkObservations(seen, &result->landmarks);
+  const std::vector<FeatureTrack> of_landmarks = takeLandmarkObservations(usableObservations(seen), &result->landmarks);
 
   // 3, 4. Updates.
   const SpentTracks spent = takeSpentTracks();
@@ -104,6 +106,33 @@ void Msckf::updateTravel(double t_cam) {
   has_travelled_ = has_travelled_ || far_enough || moving_time_ >= options_.settled_max_wait;
 }
 
+// Returns the angular velocity at time t.
+Eigen::Vector3d Msckf::propagateTo(double t) {
+  const NavState before = state_.nav;
+  const double t_before = state_.t;
+  const Eigen::Vector3d omega = propagate(state_, imu_, t, options_.noise);
+  straight_travel_.addPropagation(t - t_before, before, state_.nav);
+  return omega;
+}
+
+// Whether the device travels straight and the newest bearing is near the direction of travel.
+bool Msckf::inIgnoredCone(const FeatureTrack& track) const {
+  const double cone = options_.straight_travel.cone_deg * M_PI / 180.0;
+  if (cone <= 0.0 || !straight_travel_.isStraight()) return false;
+  const Eigen::Vector3d travel = (state_.nav.R_GI * state_.R_IC).inverse() * state_.nav.v_GI.normalized();
+  return inTravelCone(track.bearing.back(), travel, cone);
+}
+
+// The observations the filter uses at all.
+std::vector<FeatureTrack> Msckf::usableObservations(const std::vector<FeatureTrack>& seen) const {
+  if (options_.straight_travel.scope != ConeScope::kAllFeatures) return seen;
+  std::vector<FeatureTrack> out;
+  for (const FeatureTrack& o : seen) {
+    if (!inIgnoredCone(o)) out.push_back(o);
+  }
+  return out;
+}
+
 bool Msckf::windowIsFull() const { return static_cast<int>(state_.clones().size()) > options_.max_clones; }
 
 // Extends the tracks with the features that are no landmarks and returns the landmarks' observations.
@@ -131,21 +160,32 @@ void Msckf::extendTracks(const std::vector<FeatureTrack>& seen) {
   }
 }
 
+// The tracks seen in every clone and in the image at t_cam that become landmarks, at most `room`.
+std::set<int64_t> Msckf::joiningTracks(double t_cam, int room) const {
+  if (room <= 0) return {};
+  std::vector<const FeatureTrack*> candidates;
+  for (const auto& [id, tr] : tracks_) {
+    const bool spans = tr.t_cam.back() == t_cam && tr.t_cam.size() == state_.clones().size();
+    if (spans && !inIgnoredCone(tr)) candidates.push_back(&tr);
+  }
+  return selectLandmarks(state_, candidates, options_.landmarks.selection, pixelsPerRadian(*camera_), room);
+}
+
 // Removes the tracks that ended, and those in the oldest clone if it is about to go.
 Msckf::SpentTracks Msckf::takeSpentTracks() {
   const bool full = windowIsFull();
   const double t_cam = state_.clones().back().t_cam;
   const double oldest = state_.clones().front().t_cam;
   const int room_in_state = options_.landmarks.max_landmarks - static_cast<int>(state_.landmarks().size());
-  int room = settled_ ? room_in_state : 0;
+  const int room = settled_ ? room_in_state : 0;
+  const std::set<int64_t> joining = joiningTracks(t_cam, full ? room : 0);
   SpentTracks spent;
   std::vector<int64_t> done;
   for (auto& [id, tr] : tracks_) {
     const bool ended = tr.t_cam.back() != t_cam;
     const bool in_oldest = full && tr.t_cam.front() == oldest;
     if (ended || (in_oldest && static_cast<int>(tr.t_cam.size()) >= options_.update.min_observations)) {
-      const bool spans = !ended && tr.t_cam.size() == state_.clones().size();
-      (spans && room-- > 0 ? spent.spanning : spent.ended).push_back(std::move(tr));
+      (joining.count(id) > 0 ? spent.spanning : spent.ended).push_back(std::move(tr));
       done.push_back(id);
     } else if (in_oldest) {
       // Too short to use: forget its observation in the clone that goes.
