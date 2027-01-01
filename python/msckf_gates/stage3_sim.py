@@ -6,7 +6,8 @@ defaults (gated: landmarks, FEJ once settled), with FEJ from the start and no
 landmarks, and without FEJ, with and without landmarks (all reported). Gated scenarios match the
 priority datasets (user, 2026-10-11): handheld (TUM-VI, EuRoC) and
 fast_rotation (UZH-FPV). The cart is reported only (overconfident after its
-first 10 s, see docs/progress.md). Plan, Stage 3 metrics:
+first 10 s, see docs/progress.md), and so is figure8, which passes the same
+places every 20 s: the drift that loop closures have to remove. Plan, Stage 3 metrics:
 
 - Consistency (gated): the Monte Carlo average NEES of orientation and of
   position (3 dof each) inside the chi-square 95 % band for the number of runs
@@ -19,8 +20,8 @@ first 10 s, see docs/progress.md). Plan, Stage 3 metrics:
   like the pose's, and at most MAX_EXT_POS_SHARE of the error it started with.
   Until 2026-12-30 its error had to be < 1 mm. How well it can be known depends
   on the motion (handheld: 2.2 mm), so the filter's own claim is the measure.
-- Start: the true state with drawn errors; the cart from static initialization,
-  as a real one at rest (since 2026-12-30).
+- Start: the true state with drawn errors; the cart and figure8 from static
+  initialization, as a real device at rest (since 2026-12-30).
 - Reported: run-long mean NEES and when it leaves the band, final position error RMSE and
   drift (% of path length), per-image filter time.
 """
@@ -42,10 +43,10 @@ VARIANTS: dict[str, tuple[str, ...]] = {
     "no FEJ": ("--no-fej",),
     "landmarks no FEJ": ("--landmarks", "50", "--no-fej"),
 }
-START: dict[str, tuple[str, ...]] = {"cart": ("--static-start",)}  # a real one starts at rest
+START: dict[str, tuple[str, ...]] = {"cart": ("--static-start",), "figure8": ("--static-start",)}  # both rest first
 Variant = tuple[str, str]  # scenario, key of VARIANTS
 GATED = ["handheld", "fast_rotation"]
-REPORTED = ["cart"]
+REPORTED = ["cart", "figure8"]
 MAX_EXT_ROT_DEG = 0.1
 MAX_EXT_POS_SHARE = 0.5
 MAX_TD_MS = 0.5
@@ -146,7 +147,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=50)
     ap.add_argument("--duration", type=float, default=60.0)
-    ap.add_argument("--scenarios", nargs="+", default=GATED)
+    ap.add_argument("--scenarios", nargs="*", default=GATED)
     ap.add_argument("--reported", nargs="*", default=REPORTED)
     ap.add_argument("--min-parallax", type=float, help="deg, overrides the filter's parallax gate (diagnosis)")
     ap.add_argument("--clones", type=int, help="overrides the filter's window size max_clones (diagnosis)")

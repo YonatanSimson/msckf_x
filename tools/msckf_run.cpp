@@ -5,7 +5,7 @@
 //             [--gyro-bias-sigma RPS] [--acc-bias-sigma MPS2]
 //             [--filter-imu-noise-scale K] [--filter-pixel-sigma PX] [--clones N] [--no-fej] [--no-zupt]
 //             [--in-place] [--landmarks N] [--landmark-drift PX] [--settled-velocity-sigma MPS]
-//             [--settled-travel M] [--image-center-sigma PX]
+//             [--settled-travel M] [--image-center-sigma PX] [--travel-cone DEG | --travel-cone-landmarks DEG]
 //
 // Sequences in EuRoC layout (EuRoC, TUM-VI, LaMAria and KITTI conversions)
 // with the front end's tracks (tracker_eval tracks). Initializes with the
@@ -32,8 +32,11 @@
 // --image-center-sigma: estimate the image center (cx, cy) too, this far from the calibration's at one sigma, px
 // (default 0: not estimated). The initialization keeps the calibration's center. On real data the claimed sigma is far
 // too small: do not read the estimate as a calibration.
-// The defaults are the setting that passed the goal check (python/msckf_gates/stage3_goal_check.py), without the
-// noise, which each dataset has to give.
+// --travel-cone: while the device travels straight at a constant speed, ignore the features within DEG of the direction
+// of travel, ahead and behind (default 0: use all features). 20 suits carts and cars, which mostly drive straight.
+// --travel-cone-landmarks: only keep them from becoming landmarks.
+// The defaults are the setting that passed the goal check
+// (python/msckf_gates/stage3_goal_check.py), without the noise, which each dataset has to give.
 // The extrinsic and time offset start at the calibration (Kalibr's timeshift_cam_imu,
 // when the camchain or sensor.yaml has it) and are estimated.
 //
@@ -43,8 +46,8 @@
 //               update handled it, and with --gt (yaw and position aligned at the start) the NEES
 //               of the orientation and position (3 dof each), tilt (2) and yaw (1), and the tilt
 //               and yaw errors; landmarks in the state, added, used and rejected by the gate, and their NIS;
-//               the velocity's sigma before the update (IMU frame) and whether the filter was settled; the image
-//               center's offset from the calibration and its sigmas, px (0 when it is not estimated);
+//               the velocity's sigma before the update (IMU frame), whether the filter was settled and whether
+//               it took the motion as straight travel; the image center's offset from the calibration and its sigmas, px (0 when it is not estimated);
 //               the extrinsic's change from the calibration (rotation in the camera frame, deg; translation in
 //               the IMU frame, cm) and the rotation's sigmas, deg
 //   run.csv     initialization time and kind, images processed, divergence, and with
@@ -85,6 +88,7 @@ struct Args {
   std::optional<double> filter_imu_noise_scale, filter_pixel_sigma;  // default: the initialization's
   std::optional<double> gyro_bias_sigma, acc_bias_sigma;  // default: kUnknownBiasSigma or the config's
   double landmark_drift_px = filter::LandmarkOptions{}.drift_px;
+  filter::StraightTravelOptions straight_travel;
   int clones = filter::MsckfOptions{}.max_clones;
   std::optional<int> landmarks;  // default: kLandmarks with FEJ, else none
   bool fej = true, zupt = true, in_place = false;
@@ -199,6 +203,7 @@ filter::MsckfOptions filterOptions(const Sequence& s, const Args& a) {
   options.landmarks.drift_px = a.landmark_drift_px;
   options.settled_velocity_sigma = a.settled_velocity_sigma;
   options.settled_travel_m = a.settled_travel_m;
+  options.straight_travel = a.straight_travel;
   options.state.fej = a.fej;
   options.state.image_center_sigma = a.image_center_sigma;
   options.zero_velocity.enabled = a.zupt;
@@ -240,7 +245,7 @@ void writeFrame(std::ostream& csv, double t, const filter::FrameResult& r, const
       << ',' << nees.attitude.yaw << ',' << nees.attitude.tilt_error * 180.0 / M_PI << ','
       << nees.attitude.yaw_error * 180.0 / M_PI << ',' << r.landmarks.in_state << ',' << r.landmarks.added << ','
       << r.landmarks.used << ',' << r.landmarks.rejected_chi2 << ',' << r.landmarks.nis << ','
-      << r.velocity_sigma << ',' << r.settled;
+      << r.velocity_sigma << ',' << r.settled << ',' << r.straight_travel;
 }
 
 bool diverged(const filter::FilterState& s) {
@@ -256,7 +261,7 @@ std::pair<int, bool> runFilter(const Sequence& s, const Initialization& init, co
   std::ofstream csv(fs::path(a.out) / "frames.csv");
   csv << "t,features,used,rejected_triangulation,rejected_chi2,rows,nis,time_ms,zero_velocity,"
          "nees_ori,nees_pos,nees_tilt,nees_yaw,tilt_err_deg,yaw_err_deg,"
-         "landmarks,landmarks_added,landmarks_used,landmarks_rejected,landmark_nis,velocity_sigma,settled,"
+         "landmarks,landmarks_added,landmarks_used,landmarks_rejected,landmark_nis,velocity_sigma,settled,straight_travel,"
          "center_dx,center_dy,center_sigma_x,center_sigma_y,"
          "ext_rx,ext_ry,ext_rz,ext_dx,ext_dy,ext_dz,ext_sigma_rx,ext_sigma_ry,ext_sigma_rz\n"
       << std::setprecision(15);
@@ -346,6 +351,11 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--settled-velocity-sigma") a.settled_velocity_sigma = std::stod(next());
     else if (arg == "--settled-travel") a.settled_travel_m = std::stod(next());
     else if (arg == "--image-center-sigma") a.image_center_sigma = std::stod(next());
+    else if (arg == "--travel-cone") a.straight_travel.cone_deg = std::stod(next());
+    else if (arg == "--travel-cone-landmarks") {
+      a.straight_travel.cone_deg = std::stod(next());
+      a.straight_travel.scope = filter::ConeScope::kNewLandmarks;
+    }
     else if (arg == "--landmarks") a.landmarks = std::stoi(next());
     else if (arg == "--landmark-drift") a.landmark_drift_px = std::stod(next());
     else if (arg == "--min-baseline") a.min_baseline_m = std::stod(next());

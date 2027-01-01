@@ -26,7 +26,7 @@
 // With --depth-stats, depth.csv: log(estimated / true depth) of every used feature.
 // With --landmark-stats, landmarks.csv: error and claim of each landmark in the state (LandmarkError), every second.
 // With --trajectory, trajectory.csv: true and estimated position and its claimed sigma per axis (m), every image,
-// and whether the filter took it as straight travel.
+// whether the filter took it as straight travel or standing still, and the true attitude.
 // --travel-cone ignores the features within DEG of the direction of travel while the device travels straight;
 // --travel-cone-landmarks only keeps them from becoming landmarks.
 // --landmark-density multiplies the number of points in the scene.
@@ -93,7 +93,8 @@ void writeLandmarks(std::ostream& csv, int run, const std::vector<filter::SimEpo
 
 std::ofstream openTrajectoryCsv(const fs::path& dir) {
   std::ofstream csv(dir / "trajectory.csv");
-  csv << "run,t,x,y,z,x_est,y_est,z_est,x_sigma,y_sigma,z_sigma,straight_travel\n" << std::setprecision(10);
+  csv << "run,t,x,y,z,x_est,y_est,z_est,x_sigma,y_sigma,z_sigma,straight_travel,zero_velocity,"
+         "qx,qy,qz,qw\n" << std::setprecision(10);
   return csv;
 }
 
@@ -102,7 +103,8 @@ void writeTrajectory(std::ostream& csv, int run, const std::vector<filter::SimEp
   for (const filter::SimEpoch& e : epochs) {
     const Eigen::Vector3d sigma = e.cov_pose.diagonal().tail<3>().cwiseSqrt();
     csv << run << ',' << e.t << ',' << e.T_true.translation().format(comma) << ','
-        << e.T_est.translation().format(comma) << ',' << sigma.format(comma) << ',' << e.straight_travel << '\n';
+        << e.T_est.translation().format(comma) << ',' << sigma.format(comma) << ',' << e.straight_travel << ','
+        << e.zero_velocity << ',' << e.T_true.unit_quaternion().coeffs().format(comma) << '\n';
   }
 }
 

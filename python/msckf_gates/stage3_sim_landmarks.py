@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from msckf_gates.common import DEFAULT_FILTER, gate_out, nees_band, read_csv, run, tool
+from msckf_gates.common import DEFAULT_FILTER, TRAVEL_CONE_DEG, gate_out, nees_band, read_csv, run, tool
 from msckf_gates.stage3_sim import DEFAULTS, START, load, overconfident_from
 
 ON_STRAIGHTS = ("--landmark-max-bend", "0.02")  # over a window of 0.5 m: a radius above 3 m
@@ -26,6 +26,7 @@ MOST_MOVED_20 = ("--landmarks", "20", "--landmark-min-motion", "0")
 MOST_MOVED_30 = ("--landmarks", "30", "--landmark-min-motion", "0")
 SETTINGS: dict[str, tuple[str, ...]] = {
     DEFAULTS: (),
+    "straight state, ignore 20 deg": ("--travel-cone", str(TRAVEL_CONE_DEG)),
     "beyond 10 deg": ("--landmark-min-angle", "10"),
     "beyond 20 deg": ("--landmark-min-angle", "20"),
     "beyond 30 deg": ("--landmark-min-angle", "30"),
@@ -42,7 +43,6 @@ SETTINGS: dict[str, tuple[str, ...]] = {
     "20 that moved most on straights": (*MOST_MOVED_20, *ON_STRAIGHTS),
     "20 that moved most beyond 20 deg": (*MOST_MOVED_20, "--landmark-min-angle", "20"),
     "20 that moved most beyond 30 deg": (*MOST_MOVED_20, "--landmark-min-angle", "30"),
-    "straight state, ignore 20 deg": ("--travel-cone", "20"),
     "straight state, ignore 30 deg": ("--travel-cone", "30"),
     "straight state, no landmarks in 20 deg": ("--travel-cone-landmarks", "20"),
     "straight state, no landmarks in 30 deg": ("--travel-cone-landmarks", "30"),

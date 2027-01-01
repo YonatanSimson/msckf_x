@@ -9,20 +9,21 @@ from pathlib import Path
 import matplotlib
 import numpy as np
 
+from msckf_gates import stage3_motion_states, stage3_sim_landmarks
 from msckf_gates.common import gate_out, read_csv, run, tool
 from msckf_gates.plot_sim_motion import BLUE, INK, MUTED, style
-from msckf_gates.stage3_sim_landmarks import DURATION_S
 
 AREA_M = 20.0
+DURATION_S = stage3_motion_states.DURATION_S | stage3_sim_landmarks.DURATION_S
 
 
-def drive(number: int, out: Path) -> np.ndarray:
-    """x and y (m) of the true path, one column per image."""
-    cmd = [tool("msckf_sim_eval"), "--scenario", "survey", "--static-start", "--landmark-density", 0.02]
-    cmd += ["--runs", 1, "--first-run", number, "--duration", DURATION_S["survey"], "--trajectory", "--out", out]
+def drive(scenario: str, number: int, out: Path) -> np.ndarray:
+    """t (s), x, y and z (m) of the true path, one column per image."""
+    cmd = [tool("msckf_sim_eval"), "--scenario", scenario, "--static-start", "--landmark-density", 0.02]
+    cmd += ["--runs", 1, "--first-run", number, "--duration", DURATION_S[scenario], "--trajectory", "--out", out]
     run(cmd, out / "run.log")
     rows = read_csv(out / "trajectory.csv")
-    return np.array([[float(r[axis]) for r in rows] for axis in ("x", "y")])
+    return np.array([[float(r[axis]) for r in rows] for axis in ("t", "x", "y", "z")])
 
 
 def draw(ax, path: np.ndarray) -> None:
@@ -55,7 +56,7 @@ def main() -> int:
     matplotlib.use("TkAgg" if args.show else "Agg")
 
     out = gate_out("plot_survey_path")
-    fig = figure(drive(args.run, out))
+    fig = figure(drive("survey", args.run, out)[1:3])
     fig.savefig(out / "survey_path.png", dpi=100)
     print(out / "survey_path.png")
     if args.show:

@@ -16,6 +16,7 @@ namespace {
 
 using Vector9d = Eigen::Matrix<double, 9, 1>;
 
+constexpr double kMinRestingShare = 0.25;  // of the newest image: in fast travel only a few far points last
 constexpr double kDepartureSigmas = 5.0;
 constexpr double kMinAccSigma = 2e-3;   // m/s^2, of a window's mean reading
 constexpr double kMinGyroSigma = 2e-4;  // rad/s
@@ -77,6 +78,32 @@ StillMeasurement linearizeStill(const FilterState& s, const MeanReading& mean, d
   return m;
 }
 
+// Per-axis spread of the mean readings over the intervals of length dt before t0, back to t_start. Vibration swells and
+// fades over many samples, so these means vary by more than independent samples would let them.
+struct MeanSpread {
+  double gyro = 0.0, acc = 0.0;
+};
+
+MeanSpread spreadOfMeans(const std::vector<ImuSample>& imu, double t_start, double t0, double dt) {
+  std::vector<MeanReading> means;
+  for (double t = t0; t - dt >= t_start - 1e-6; t -= dt) {
+    if (const auto mean = meanReading(imu, t - dt, t, ImuNoise{})) means.push_back(*mean);
+  }
+  if (means.size() < 2) return {};
+  const double n = static_cast<double>(means.size());
+  Eigen::Vector3d gyro = Eigen::Vector3d::Zero(), acc = Eigen::Vector3d::Zero();
+  for (const MeanReading& m : means) {
+    gyro += m.gyro / n;
+    acc += m.acc / n;
+  }
+  MeanSpread squares;
+  for (const MeanReading& m : means) {
+    squares.gyro += (m.gyro - gyro).squaredNorm();
+    squares.acc += (m.acc - acc).squaredNorm();
+  }
+  return {std::sqrt(squares.gyro / (3.0 * (n - 1.0))), std::sqrt(squares.acc / (3.0 * (n - 1.0)))};
+}
+
 // Whether the readings since t0 continue those of the window [t_end - window, t_end]: a departure shows here
 // before the images have moved far enough. Judged by the window's own spread, not by the state.
 bool readingsContinue(const std::vector<ImuSample>& imu, double t_start, double t0, double t_end) {
@@ -84,8 +111,12 @@ bool readingsContinue(const std::vector<ImuSample>& imu, double t_start, double 
   const std::optional<MeanReading> newest = meanReading(imu, t0, t_end, ImuNoise{});
   if (!all || !newest) return false;
   const double root_ratio = std::sqrt((t_end - t_start) / (t_end - t0));  // sigma of the shorter mean
-  return (newest->acc - all->acc).norm() <= kDepartureSigmas * root_ratio * std::max(all->acc_sigma, kMinAccSigma) &&
-         (newest->gyro - all->gyro).norm() <= kDepartureSigmas * root_ratio * std::max(all->gyro_sigma, kMinGyroSigma);
+  // Of the window's first half only: a gentle departure would otherwise widen the limit that should catch it.
+  const MeanSpread earlier = spreadOfMeans(imu, t_start, 0.5 * (t_start + t_end), t_end - t0);
+  const double acc_sigma = std::max(root_ratio * std::max(all->acc_sigma, kMinAccSigma), earlier.acc);
+  const double gyro_sigma = std::max(root_ratio * std::max(all->gyro_sigma, kMinGyroSigma), earlier.gyro);
+  return (newest->acc - all->acc).norm() <= kDepartureSigmas * acc_sigma &&
+         (newest->gyro - all->gyro).norm() <= kDepartureSigmas * gyro_sigma;
 }
 
 // Mean bearing of every feature seen in all the images of [t0, t1], at time t0.
@@ -171,6 +202,14 @@ bool StationarityDetector::isStationary(const std::vector<ImuSample>& imu, const
          readingsContinue(imu, t_end - window(), frames_[frames_.size() - 2].t, t_end);
 }
 
+bool StationarityDetector::imagesRest() const {
+  if (frames_.empty() || frames_.back().t - frames_.front().t < window() / 2.0) return false;
+  const BearingPairs common = commonBearings(frames_.front(), frames_.back());
+  const double share = static_cast<double>(common.size()) / static_cast<double>(frames_.back().bearings.size());
+  return !common.empty() && share >= kMinRestingShare &&
+         disparityQuantile(common, options_.disparity_quantile) * pixels_per_radian_ <= options_.max_shake_px;
+}
+
 bool StationarityDetector::enoughInCommon(const BearingPairs& common) const {
   const double needed = options_.min_common_fraction * static_cast<double>(frames_.back().bearings.size());
   return !common.empty() && static_cast<double>(common.size()) >= needed;
@@ -187,7 +226,6 @@ bool zeroVelocityUpdate(FilterState& s, const std::vector<ImuSample>& imu, doubl
   using namespace imu_err;
   const std::optional<MeanReading> mean = meanReading(imu, s.t, t, noise);
   if (!mean) return false;
-  if (s.nav.v_GI.norm() > options.max_speed) return false;
   const double dt = t - s.t;
   const StillMeasurement m = linearizeStill(s, *mean, options.velocity_sigma);
 

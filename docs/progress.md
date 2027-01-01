@@ -236,6 +236,60 @@ than half of its lost features again.
     | On a pass | 95 / 92 % | 1.0 / 1.5 s | 0.055 / 0.034 m/s | 1.03 / 0.38 m/s | 13 / **6 %** |
     | In or near a turn | 95 / 93 % | 1.0 / 1.25 s | 0.037 / 0.025 m/s | 0.24 / 0.26 m/s | 16 / **6 %** |
 
+  - [x] **Figure-8, handheld and on a drone.** Handheld (`stage3_sim`, scenario `figure8`), defaults, 50 runs of 60 s:
+    0.040 m RMSE, worst 0.074 m, position NEES 3.2, orientation 3.0. The filter never calls it straight. The new scenario
+    `drone`: FPV, fisheye pitched up 45 degrees, take-off from rest, 20 loops of 16 m x 8 m with varying height, landing near
+    the start, 222 s (`plot_drone_path`). Only its motion states are checked so far, not its accuracy
+  - [x] **The motion states (still, straight, dynamic) are a benchmark:** `stage3_state_machine`. Every true stay of 2 s or
+    more must be followed: from 1.2 s after its start to 0.5 s before its end, with gaps of 0.2 s at most.
+
+    | Followed | Still | Straight | Dynamic |
+    |---|---:|---:|---:|
+    | Simulation, 6 scenarios, 5 runs each | 10 of 10 | 40 of 40 | 90 of 90 |
+    | EuRoC | 8 of 11 | 4 of 4 | 97 of 97 |
+    | UZH-FPV | none | none | 20 of 20 |
+    | TUM-VI | none | none | 71 of 71 |
+    | LaMAria | none | 1 of 1 | 473 of 473 |
+
+    - No image is called still while the truth moves, on 51 recordings. Only EuRoC really tests that: UZH-FPV's stops are all
+      outside its ground truth, and on TUM-VI and LaMAria the filter never stops
+    - UZH-FPV is never called straight (16 flights). After 10 hard landings the filter must stop within 3 s of the last hit
+    - TUM-VI is called straight in its corridors and slides recordings, 1.5 to 4 s at a time (median), 11 s at most. There
+      is no ground truth there, but our own path is straight to 1 %
+    - All 11 EuRoC stops are entered. Three have a gap of 0.75 to 1 s or end that much early: the drone stays within
+      1 to 3 mm but tilts by a few tenths of a degree. The benchmark records these, it does not fail on them
+    - The truth counts as still up to 0.3 degrees a second. It was 1.7 at first, which called tilting drones still
+    - Simulated with 0.3 px of noise: at the usual 1 px, points at rest jump by the stop detector's limit
+  - [x] What the check found, now fixed. ATE over the version before, 3 varied runs each: 0.975x on EuRoC (90 % interval 0.96
+    to 0.99), 0.989x on UZH-FPV, 1.000x on TUM-VI and LaMAria:
+    - **A hard landing was never seen as a stop** (indoor_forward_7: 16.8 m of drift in the last 8 s). The hit is clipped
+      at the sensor's 16 g, the filter believes it moves at 1.6 m/s, and a stop was refused above 0.5 m/s. Now a hit above
+      60 m/s² in the last 10 s excuses a fast state
+    - Without any speed limit a device in steady travel past a far scene is held as still: 5.4 m off after 6 s in a
+      simulated case, 0.04 m with the limit. The review found this, no recording showed it
+    - **Resting was called straight** in 7 places on UZH-FPV. At rest the IMU reads as in steady travel, so a wrong speed
+      was enough. Images that rest now rule it out
+    - **Stops broke off.** Vibration looked like a departure, and the limit on drift was too tight for staying in a stop
+      (1 px, now 2). Vibration is measured in the older half of the window, or a gentle take-off would count as vibration
+  - [ ] **Clipped hits:** raise the IMU noise for samples at the sensor's limit (16 g, 2000 degrees a second) and next to
+    them. Until the stop the filter claims its speed to 0.02 m/s while it is 1.6 m/s off, so it rejects good points. Test: a
+    clipped hard landing, and a bounce after which the drone flies on
+  - [x] **Ignoring features on straights is an option for carts and cars** (`--travel-cone 20`), off by default (decided
+    2026-12-31): while driving straight, features within 20 degrees of travel, ahead and behind, are ignored. The state itself
+    is always detected and reported
+    - On recordings no firm gain, 3 varied runs each (`stage3_straight_travel`): ATE 0.99x on EuRoC, 0.96x on LaMAria (90 %
+      interval 0.91 to 1.00), 1.00x on UZH-FPV, which never flies straight, and 1.06x on TUM-VI (0.95 to 1.20)
+    - Walking, it is a gamble: slides1 gets worse in all 3 runs (0.58 to 1.15 m, straight 20 % of the time), slides3 better
+      (0.91 to 0.57 m)
+    - On the simulated cart it helps, mostly forwards (`stage3_sim_landmarks`, defaults and "straight state, ignore 20 deg", 1080p fisheye):
+
+    | Drive | Runs | RMSE, on / off | Worst | Position NEES (3 is right) | Too sure from |
+    |---|---:|---:|---:|---:|---:|
+    | Forwards, 60 s | 50 | **0.04** / 0.06 m | 0.10 / 0.19 m | 6.1 / 7.7 | 25.2 / 17.1 s |
+    | Backwards, 60 s | 50 | 0.06 / 0.07 m | 0.19 / 0.15 m | 6.3 / 6.8 | 25.5 / 25.4 s |
+    | Survey, 485 m | 20 | 0.18 / 0.19 m | 0.33 / 0.34 m | **3.9** / 5.8 | 22.7 / 21.9 s |
+
+  - [ ] Accuracy of the simulated drone
   - [ ] 1.25 s for the first window: test it on the real recordings, where it delays every start
   - [ ] Why the filter gets too sure in the first turn, and after a moving start. Not needed for stage 4: the pose graph
     needs the uncertainty of each step between keyframes. Measure that there

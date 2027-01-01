@@ -99,6 +99,54 @@ TEST(StationarityDetector, AcceptsIdlingMotors) {
   EXPECT_TRUE(detectorAfter(2.0, 0.0).isStationary(vibratingImu(2.0, 1.4), kAccBias));
 }
 
+// In fast travel the near points are gone within the window; one far point stays where it was.
+TEST(StationarityDetector, OneFarPointIsNoRest) {
+  StationarityDetector detector(ZeroVelocityOptions{}, kPixelsPerRadian);
+  for (int i = 0; i <= 40; ++i) {
+    InitFrame frame = shiftedFrame(i / 20.0, 0.0);
+    for (std::size_t k = 1; k < frame.bearings.size(); ++k) frame.bearings[k].first += 1000 * (i + 1);
+    detector.addFrame(frame);
+  }
+
+  EXPECT_FALSE(detector.imagesRest());
+}
+
+TEST(StationarityDetector, SeesRestInTheImagesButNotInTravel) {
+  EXPECT_TRUE(detectorAfter(2.0, 0.0).imagesRest());
+  EXPECT_FALSE(detectorAfter(2.0, 20.0).imagesRest());
+  EXPECT_FALSE(detectorAfter(0.2, 0.0).imagesRest());
+}
+
+// A slow swell: its mean over an image interval changes, though the device stands.
+TEST(StationarityDetector, StaysInAStopWhileVibrationSwells) {
+  std::vector<ImuSample> imu = stillImu(4.0);
+  for (ImuSample& s : imu) s.acc.x() += 0.1 * std::sin(2.0 * M_PI * 3.1 * s.t) * std::sin(2.0 * M_PI * 0.7 * s.t);
+  StationarityDetector detector(ZeroVelocityOptions{}, kPixelsPerRadian);
+
+  int refused = 0;
+  for (int i = 0; i <= 80; ++i) {
+    detector.addFrame(shiftedFrame(i / 20.0, 0.0));
+    refused += i >= 20 && !detector.isStationary(imu, kAccBias) ? 1 : 0;
+  }
+
+  EXPECT_EQ(refused, 0);
+}
+
+// 1 m/s^2 from 3 s on. The images may take half a second to show it; until then the readings must not get used to it.
+TEST(StationarityDetector, DoesNotTakeADepartureForVibration) {
+  std::vector<ImuSample> imu = stillImu(3.5);
+  for (ImuSample& s : imu) s.acc.x() += s.t >= 3.0 ? 1.0 : 0.0;
+  StationarityDetector detector = detectorAfter(3.0, 0.0);
+
+  int held = 0;
+  for (int i = 1; i <= 10; ++i) {
+    detector.addFrame(shiftedFrame(3.0 + i / 20.0, 0.0));
+    held += detector.isStationary(imu, kAccBias) ? 1 : 0;
+  }
+
+  EXPECT_EQ(held, 0);
+}
+
 TEST(StationarityDetector, RefusesStrongAcceleration) {
   EXPECT_FALSE(detectorAfter(2.0, 0.0).isStationary(vibratingImu(2.0, 3.0), kAccBias));
 }
@@ -211,17 +259,15 @@ TEST(ZeroVelocityUpdate, RemovesAVelocityErrorAndTheTilt) {
   EXPECT_NEAR((force - imu.back().acc).norm(), 0.0, 2e-3);
 }
 
-TEST(ZeroVelocityUpdate, RefusesAFastStateAndKeepsIt) {
+TEST(ZeroVelocityUpdate, StopsAStateThatMovesFast) {
   NavState moving = tiltedNav();
-  moving.v_GI = Eigen::Vector3d(1.0, 0.0, 0.0);
+  moving.v_GI = Eigen::Vector3d(2.0, 0.0, 0.0);
   FilterState s = stateAt(moving, true);
-  const Eigen::MatrixXd P_before = s.P;
+  const std::vector<ImuSample> imu = stillImu(1.0);
 
-  EXPECT_FALSE(zeroVelocityUpdate(s, stillImu(0.05), 0.05, ImuNoise{}, ZeroVelocityOptions{}));
+  for (int i = 1; i <= 20; ++i) ASSERT_TRUE(zeroVelocityUpdate(s, imu, i * 0.05, ImuNoise{}, ZeroVelocityOptions{}));
 
-  EXPECT_DOUBLE_EQ(s.t, 0.0);
-  EXPECT_EQ(s.nav.v_GI, moving.v_GI);
-  EXPECT_EQ(s.P, P_before);
+  EXPECT_LT(s.nav.v_GI.norm(), 0.03);
 }
 
 TEST(ZeroVelocityUpdate, CorrectsAnOverconfidentVelocity) {

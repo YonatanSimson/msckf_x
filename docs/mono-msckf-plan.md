@@ -34,6 +34,8 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 | 2026-12-30 | 3 | Decision: the simulated cart starts from static initialization, not from a drawn velocity error. With the defaults no run runs away any more (worst 273 to 1.9 m). Open: overconfident with landmarks (from 3.6 s) and with FEJ (from 13 s) | — |
 | 2026-12-31 | 3 | Decision: the simulated cart sees through a 150 degree equidistant fisheye at 1080p, not EuRoC's camera (0.39 to 0.06 m after 60 s). New `survey` scenario (20 m x 20 m, bicycle model), static and moving starts: 0.19 and 0.14 m after 485 m. Straight travel state and landmark selection rules built, off by default. `stage1b_dynamic_init`'s simulated cart changes camera too, so its older numbers are not comparable. Open: too sure from the first turn on | — |
 | 2026-12-31 | later | Decision: the odometry's origin and heading are arbitrary; it is judged by its drift from them only. The true position and heading belong to a multi-map phase, after the pose graph and loop closure of stage 4 | — |
+| 2026-12-31 | 3 | Decision: a benchmark checks that the motion state (still, straight, dynamic) follows the truth (`stage3_state_machine`), in simulation and on every recording. Above 0.5 m/s a stop is accepted only after a recent hit: hard landings corrupt the speed. Resting images rule out straight travel. Clipped accelerometer hits get more IMU noise next | — |
+| 2026-12-31 | 3 | Decision: ignoring the features near the direction of travel on straights stays off by default; `--travel-cone 20` turns it on for carts and cars. On the simulated survey the filter is more honest with it (position NEES 5.8 to 3.9), but walking (TUM-VI slides1) the ATE doubles | — |
 
 ### Handover (2026-12-26)
 

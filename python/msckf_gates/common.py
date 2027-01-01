@@ -72,6 +72,7 @@ def options_key(options: Iterable[object]) -> str:
 
 # msckf_run's defaults of the filter, for the tools that do not have them.
 DEFAULT_FILTER = ("--landmarks", "50", "--settled-velocity-sigma", "0.2", "--settled-travel", "0.5")
+TRAVEL_CONE_DEG = 20.0  # --travel-cone for carts and cars
 # msckf_run with FEJ from the start and none of the defaults that came with it later. Studies of FEJ alone use it.
 FEJ_ONLY = ("--landmarks", "0", "--settled-velocity-sigma", "inf", "--settled-travel", "0")
 

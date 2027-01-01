@@ -267,7 +267,7 @@ TEST(SimulatorScenarios, FastRotationReachesHighRates) {
 
 INSTANTIATE_TEST_SUITE_P(AllScenarios, SimulatorTest,
                          ::testing::Values(Scenario::kHandheld, Scenario::kCart,
-                                           Scenario::kFastRotation, Scenario::kFigure8),
+                                           Scenario::kFastRotation, Scenario::kFigure8, Scenario::kDrone),
                          [](const auto& info) {
                            std::string name = toString(info.param);
                            name.erase(std::remove(name.begin(), name.end(), '-'), name.end());

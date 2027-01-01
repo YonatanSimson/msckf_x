@@ -104,6 +104,7 @@ std::vector<SimEpoch> runFilterOnSimulation(const Simulator& sim, const CameraMo
     e.observations = static_cast<int>(obs.size());
     e.update = r.update;
     e.straight_travel = r.straight_travel;
+    e.zero_velocity = r.zero_velocity;
     e.landmarks = landmarkErrors(s, sim.trueState(s.t), data.landmarks);
     e.time_ms = r.time_ms;
     out.push_back(e);

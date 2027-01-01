@@ -64,6 +64,7 @@ struct SimEpoch {
   UpdateStats update;
   std::vector<LandmarkError> landmarks;
   bool straight_travel = false;  // FrameResult::straight_travel
+  bool zero_velocity = false;    ///< handled by the zero-velocity update
   double time_ms = 0.0;
 };
 

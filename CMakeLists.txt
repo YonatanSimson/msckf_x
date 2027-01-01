@@ -54,6 +54,7 @@ add_library(msckf
   src/sim/scenarios.cpp
   src/sim/simulator.cpp
   src/sim/spline.cpp
+  src/sim/drone_path.cpp
   src/sim/survey_path.cpp
   src/sim/time_warp.cpp
 )

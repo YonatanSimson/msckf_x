@@ -3,6 +3,7 @@
 #include "msckf/camera/kannala_brandt.h"
 #include "msckf/camera/pinhole_radtan.h"
 #include "msckf/sim/attitude.h"
+#include "msckf/sim/drone_path.h"
 #include "msckf/sim/lissajous.h"
 #include "msckf/sim/simulator.h"
 #include "msckf/sim/spline.h"
@@ -284,6 +285,7 @@ std::string toString(Scenario scenario) {
     case Scenario::kCar: return "car";
     case Scenario::kFigure8: return "figure8";
     case Scenario::kSurvey: return "survey";
+    case Scenario::kDrone: return "drone";
   }
   return "unknown";
 }
@@ -295,6 +297,7 @@ Scenario parseScenario(const std::string& name) {
   if (name == "car") return Scenario::kCar;
   if (name == "figure8") return Scenario::kFigure8;
   if (name == "survey") return Scenario::kSurvey;
+  if (name == "drone") return Scenario::kDrone;
   throw std::invalid_argument("unknown scenario " + name);
 }
 
@@ -314,7 +317,8 @@ CameraModelPtr simulatedFisheye() {
 }
 
 CameraModelPtr scenarioCamera(Scenario scenario) {
-  return scenario == Scenario::kCart || scenario == Scenario::kSurvey ? simulatedFisheye() : simulatedCamera();
+  const bool wide = scenario == Scenario::kCart || scenario == Scenario::kSurvey || scenario == Scenario::kDrone;
+  return wide ? simulatedFisheye() : simulatedCamera();
 }
 
 CameraModelPtr parseCamera(const std::string& name) {
@@ -332,7 +336,7 @@ void scaleLandmarkDensity(SimConfig& config, double scale) {
 
 SimConfig defaultSimConfig(Scenario scenario) {
   SimConfig config;
-  if (scenario == Scenario::kFigure8) {
+  if (scenario == Scenario::kFigure8 || scenario == Scenario::kDrone) {
     config.gyro_turn_on_sigma = 0.01;  // rad/s, ~0.6 deg/s
     config.acc_turn_on_sigma = 0.05;   // m/s^2
   }
@@ -342,6 +346,11 @@ SimConfig defaultSimConfig(Scenario scenario) {
     config.ceiling_density = 0.0;
     config.wall_margin = 8.0;
     config.wall_height = 6.0;
+  }
+  if (scenario == Scenario::kDrone) {
+    config.R_IC = forwardCameraRotation(-45.0 * M_PI / 180.0);
+    config.wall_height = 6.0;
+    config.ground_density = config.wall_density = config.ceiling_density = 1.0;
   }
   if (scenario == Scenario::kCar) {
     // KITTI: camera 10 Hz; IMU at 100 Hz (OXTS); a street corridor instead
@@ -366,6 +375,7 @@ TrajectoryPtr makeScenario(Scenario scenario, double duration, uint64_t seed) {
     case Scenario::kFastRotation: return std::make_shared<SplineTrajectory>(makeFastRotation(duration, seed));
     case Scenario::kCar: return std::make_shared<SplineTrajectory>(makeCar(duration, seed));
     case Scenario::kSurvey: return std::make_shared<SplineTrajectory>(makeSurvey(duration, seed));
+    case Scenario::kDrone: return std::make_shared<SplineTrajectory>(makeDroneFlight(duration, seed));
     case Scenario::kFigure8: {
       auto figure8 = std::make_shared<LissajousTrajectory>(LissajousConfig{}, duration);
       return std::make_shared<TimeWarpedTrajectory>(figure8, kFigure8Static, kFigure8Ramp);
