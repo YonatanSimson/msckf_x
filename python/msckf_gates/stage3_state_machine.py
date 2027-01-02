@@ -8,8 +8,9 @@ rotation) and recorded: the default runs that msckf_gates.stage3_real left in th
   (msckf_gates.motion_states).
   Recorded stops are the exception: each must be entered, and how many are not held to the end is recorded. A real drone
   tilts by a few tenths of a degree while its motors run, and the filter leaves some stops for up to 1 s.
-- UZH-FPV's hard landings are seen as a stop within 3 s, though the ground truth has ended by then.
-- No image is called still while the truth moves.
+- UZH-FPV's hard landings are seen as a stop within 3 s, though the ground truth has ended by then. Recordings that end
+  sooner cannot fail this: how many of them show no stop is recorded.
+- No image is called still while the truth clearly moves, straight or not.
 - Nothing is called straight where nothing ever travels straight, also where there is no truth. TUM-VI is not among
   them: its corridors and slides recordings walk straight for up to 11 s.
 
@@ -33,9 +34,10 @@ from msckf_gates.motion_states import (
     entry_delays,
     missed_stays,
     true_motion,
+    true_still,
     with_truth,
 )
-from msckf_gates.sequences import Sequence
+from msckf_gates.sequences import Sequence, imu_csv
 from msckf_gates.stage3_goal_check import DATASETS, counted_recordings
 from msckf_gates.stage3_motion_states import SIMULATED, Rows, chosen_states, simulated_run, simulated_truth
 from start_metrics import Poses, read_euroc_poses
@@ -44,20 +46,8 @@ STATES = (STILL, STRAIGHT, DYNAMIC)
 NEVER_STRAIGHT = ("figure8", "handheld", "fast_rotation", "uzh")
 # Known stays there must be at least, so that a check cannot pass for lack of any.
 MIN_KNOWN = {"euroc": {STILL: 11, STRAIGHT: 4, DYNAMIC: 90}, "uzh": {DYNAMIC: 20}, "tumvi": {DYNAMIC: 60}}
-# UZH-FPV's ground truth ends before the landing. The last hit above 60 m/s^2 in the IMU data, s after the first image;
-# the images rest soon after. Flights whose recording ends within 2 s of it are left out.
-LAST_HIT_S = {
-    "indoor_45_12": 69.0,
-    "indoor_45_14": 60.0,
-    "indoor_45_2": 71.0,
-    "indoor_45_4": 63.0,
-    "indoor_45_9": 60.0,
-    "indoor_forward_3": 83.0,
-    "indoor_forward_7": 107.0,
-    "outdoor_45_1": 75.0,
-    "outdoor_forward_1": 80.0,
-    "outdoor_forward_5": 86.0,
-}
+HARD_HIT_MPS2 = 60.0  # as the filter's HardHitOptions
+MIN_LANDINGS = 7  # UZH-FPV's hard ones with a recording that goes on for LANDED_WITHIN_S
 LANDED_WITHIN_S = 3.0  # after the last hit
 MAX_NAMED = 12  # missed stays spelled out in the report
 
@@ -79,7 +69,7 @@ def judge_run(label: str, truth: Poses, frames: Rows) -> Verdict:
     chosen = chosen_states(frames)
     true = true_motion(truth, t[keep])
     verdict = Verdict(straight=int(np.sum(chosen == STRAIGHT)))
-    verdict.false_still = int(np.sum((chosen[keep] == STILL) & np.isin(true, (DYNAMIC, STRAIGHT))))
+    verdict.false_still = int(np.sum((chosen[keep] == STILL) & (true_still(truth, t[keep]) == NO)))
     delays = entry_delays(t[keep], np.where(true == STILL, YES, NO), chosen[keep] == STILL)
     verdict.never_entered = int(np.sum(~np.isfinite(delays)))
     for state in STATES:
@@ -88,14 +78,32 @@ def judge_run(label: str, truth: Poses, frames: Rows) -> Verdict:
     return verdict
 
 
-def landing_seen(name: str, frames: Rows) -> bool:
-    """Whether the filter stopped soon after the flight's last hit; true for flights without a hard landing."""
-    hit = next((s for flight, s in LAST_HIT_S.items() if f"_{flight}_" in f"_{name}_"), None)
-    if hit is None:
-        return True
+def last_hit(imu: np.ndarray) -> float | None:
+    """Time of the last reading above HARD_HIT_MPS2, s. imu: rows of t (ns), gyro, acc."""
+    hits = np.flatnonzero(np.linalg.norm(imu[:, 4:7], axis=1) > HARD_HIT_MPS2)
+    return float(imu[hits[-1], 0]) * 1e-9 if hits.size else None
+
+
+def landing_seen(hit: float, frames: Rows) -> bool:
+    """Whether the filter stopped within LANDED_WITHIN_S of the hit."""
     t = np.array([fnum(f["t"]) for f in frames])
-    after = (t - t[0] >= hit) & (t - t[0] <= hit + LANDED_WITHIN_S)
-    return bool(np.any(chosen_states(frames)[after] == STILL))
+    return bool(np.any(chosen_states(frames)[(t >= hit) & (t <= hit + LANDED_WITHIN_S)] == STILL))
+
+
+def goes_on(hit: float, frames: Rows) -> bool:
+    """Whether the recording lasts long enough after the hit to judge the landing."""
+    return fnum(frames[-1]["t"]) - hit >= LANDED_WITHIN_S
+
+
+def check_landings(report: GateReport, flights: list[tuple[str, float, Rows]]) -> None:
+    """flights: name, time of the last hit and images of each flight with one."""
+    full = [f for f in flights if goes_on(*f[1:])]
+    short = [f for f in flights if not goes_on(*f[1:])]
+    missed, unseen = ([name for name, hit, frames in some if not landing_seen(hit, frames)] for some in (full, short))
+    report.check("uzh: hard landings not seen as a stop", len(missed), "<=", 0)
+    report.record("uzh: hard landings judged", len(full), None)
+    report.record("uzh: recordings that end soon after the hit, without a stop", len(unseen), "lower")
+    report.note(f"uzh, landings missed: {', '.join(missed) or 'none'}; without a stop, but short: {', '.join(unseen)}")
 
 
 def total(runs: list[Verdict]) -> Verdict:
@@ -162,9 +170,12 @@ def check_recorded(report: GateReport, args: argparse.Namespace) -> None:
         for state, least in MIN_KNOWN.get(dataset, {}).items() if not args.only else ():
             report.check(f"{dataset}: enough known {state} stays", verdict.known[state], ">=", least)
         if dataset == "uzh":
-            missed = [s.name for s in there if not landing_seen(s.name, read_csv(frames_csv(s)))]
-            report.check("uzh: hard landings not seen as a stop", len(missed), "<=", 0)
-            report.note(f"uzh, landings missed: {', '.join(missed) or 'none'}")
+            hits = [(s, last_hit(np.loadtxt(imu_csv(s), delimiter=","))) for s in there]
+            flights = [(s.name, hit, read_csv(frames_csv(s))) for s, hit in hits if hit is not None]
+            check_landings(report, flights)
+            if not args.only:
+                judged = sum(goes_on(hit, frames) for _, hit, frames in flights)
+                report.check("uzh: enough hard landings", judged, ">=", MIN_LANDINGS)
 
 
 def main() -> int:

@@ -234,21 +234,24 @@ default of the gates' front end (`NIGHT_PATCH` in `python/msckf_gates/common.py`
     - The simulated tracker is as good at every pixel. A real fisheye is less sharp at the edge
   - [ ] Our pixel limits (tracker checks, grid, the stop detector's 3 px and 0.7 px) were chosen on images 640 to 752 wide.
     Check them, and the tracker's time, at 1080p and 4K before the first real recording
-  - [x] **A whole survey: 0.19 m off after 11 minutes and 485 m, from a moving start 0.14 m.** New scenario `survey`:
+  - [x] **A whole survey: 0.24 m off after 11 minutes, from a moving start 0.23 m.** New scenario `survey`:
     20 m x 20 m, 21 passes 0.9 to 1.1 m apart, 1 m/s, 0.5 m/s in the turns, at rest only at the start. The turns follow a
     bicycle model (wheelbase 1 m, 45 degrees of steering, IMU 0.5 m before the rear axle: assumed), swing out first, and
-    leave the area by 1 m at most. Everything changes smoothly. The defaults, 20 runs
+    leave the area by 1 m at most. Everything changes smoothly. The defaults, 20 runs, each on its own path
     (`stage3_sim_landmarks --scenario survey --start rest|moving --only defaults --runs 20`, `plot_survey_path`):
 
-    | Start | RMSE at the end | Worst | Position NEES, whole run (3 is right) | Too sure from |
-    |---|---:|---:|---:|---:|
-    | At rest | 0.19 m | 0.34 m | 5.8 | 21.9 s |
-    | Moving, 8 s into the drive | 0.14 m | 0.26 m | 4.5 | the start |
+    | Start | RMSE at the end | Median | Worst | Position NEES, first straight / whole run (3 is right) | Too sure from |
+    |---|---:|---:|---:|---:|---:|
+    | At rest | 0.24 m | 0.13 m | 0.61 m | 3.2 / 5.9 | 21.9 s |
+    | Moving, 8 s into the drive | 0.23 m | 0.13 m | 0.55 m | 10.9 / 7.4 | the start |
 
+    - Until 2027-01-02 all 20 runs drove one path: 0.19 m (worst 0.34) and 0.14 m (worst 0.26). That said too little about
+      other paths. The next two points come from that one path
     - From rest the error is 0.22 m after the first pass, 0.10 m at 60 s, and grows slowly from there. The first turn
       brings the orientation error from 0.9 to 0.1 degrees: it separates the tilt from the accelerometer bias
     - A moving start is too sure at first (position NEES 19 at 20 s) and recovers: 5.4 at 120 s, 3.3 at the end
-    - 20 runs: the difference between the two starts may be luck
+    - The start makes no difference to the error at the end. From a moving start the filter is too sure already on the
+      first straight
     - The scoring puts the start in the simulation's frame. The filter's own origin and heading are arbitrary
   - [x] The start alone, at rest and moving (`stage1b_survey_start --min-window 0.5|1.25`, 100 drives, 700 starts, biases
     off by 0.01 rad/s and 0.1 m/s²). The filter starts on 0.5 s of data at least; 1.25 s was tried:
@@ -268,15 +271,18 @@ default of the gates' front end (`NIGHT_PATCH` in `python/msckf_gates/common.py`
 
     | Followed | Still | Straight | Dynamic |
     |---|---:|---:|---:|
-    | Simulation, 6 scenarios, 5 runs each | 10 of 10 | 40 of 40 | 90 of 90 |
+    | Simulation, 6 scenarios, 5 runs each, a path per run | 16 of 16 | 43 of 43 | 51 of 51 |
     | EuRoC | 8 of 11 | 4 of 4 | 97 of 97 |
     | UZH-FPV | none | none | 20 of 20 |
-    | TUM-VI | none | none | 71 of 71 |
-    | LaMAria | none | 1 of 1 | 473 of 473 |
+    | TUM-VI | none | none | 91 of 91 |
+    | LaMAria | none | 1 of 1 | 416 of 416 |
 
-    - No image is called still while the truth moves, on 51 recordings. Only EuRoC really tests that: UZH-FPV's stops are all
+    - No image is called still while the truth moves, on 51 recordings. Since 2027-01-02 this counts every image that
+      clearly moves, also in slow bends and straight ahead. Only EuRoC really tests that: UZH-FPV's stops are all
       outside its ground truth, and on TUM-VI and LaMAria the filter never stops
-    - UZH-FPV is never called straight (16 flights). After 10 hard landings the filter must stop within 3 s of the last hit
+    - UZH-FPV is never called straight (16 flights). After a hard landing the filter must stop within 3 s of the
+      last hit, which is read from the IMU file. All 7 that can be judged pass. indoor_forward_6 and indoor_45_13 end
+      sooner than that and show no stop: reported, not gated
     - TUM-VI is called straight in its corridors and slides recordings, 1.5 to 4 s at a time (median), 11 s at most. There
       is no ground truth there, but our own path is straight to 1 %
     - All 11 EuRoC stops are entered. Three have a gap of 0.75 to 1 s or end that much early: the drone stays within
@@ -287,7 +293,9 @@ default of the gates' front end (`NIGHT_PATCH` in `python/msckf_gates/common.py`
     to 0.99), 0.989x on UZH-FPV, 1.000x on TUM-VI and LaMAria:
     - **A hard landing was never seen as a stop** (indoor_forward_7: 16.8 m of drift in the last 8 s). The hit is clipped
       at the sensor's 16 g, the filter believes it moves at 1.6 m/s, and a stop was refused above 0.5 m/s. Now a hit above
-      60 m/s² in the last 10 s excuses a fast state
+      60 m/s² in the last 10 s excuses a fast state, if the estimated speed also jumped by more than 0.3 m/s (every landing:
+      0.5 or more). Without the jump, a car that drives on over a pothole could be held as still (`test_landing`). The
+      27 EuRoC and UZH-FPV trajectories stay identical. 3 s instead of 10 cuts the stop of indoor_forward_3 short
     - Without any speed limit a device in steady travel past a far scene is held as still: 5.4 m off after 6 s in a
       simulated case, 0.04 m with the limit. The review found this, no recording showed it
     - **Resting was called straight** in 7 places on UZH-FPV. At rest the IMU reads as in steady travel, so a wrong speed
@@ -304,7 +312,8 @@ default of the gates' front end (`NIGHT_PATCH` in `python/msckf_gates/common.py`
       interval 0.91 to 1.00), 1.00x on UZH-FPV, which never flies straight, and 1.06x on TUM-VI (0.95 to 1.20)
     - Walking, it is a gamble: slides1 gets worse in all 3 runs (0.58 to 1.15 m, straight 20 % of the time), slides3 better
       (0.91 to 0.57 m)
-    - On the simulated cart it helps, mostly forwards (`stage3_sim_landmarks`, defaults and "straight state, ignore 20 deg", 1080p fisheye):
+    - On the simulated cart it helps, mostly forwards (`stage3_sim_landmarks`, defaults and "straight state, ignore 20 deg",
+      1080p fisheye). All runs of a row drove one path, so this is not comparable with the survey table above:
 
     | Drive | Runs | RMSE, on / off | Worst | Position NEES (3 is right) | Too sure from |
     |---|---:|---:|---:|---:|---:|

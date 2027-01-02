@@ -117,7 +117,7 @@ class Msckf {
   bool has_travelled_;             // they spanned settled_travel_m once, or the wait was over
   double moving_time_ = 0.0;       // s, from image to image without the zero-velocity update
   double last_image_time_;         // camera clock
-  double last_hit_time_ = -std::numeric_limits<double>::infinity();  // IMU clock; ZeroVelocityOptions::hit_acc
+  HardHitDetector hard_hit_;
 };
 
 }  // namespace msckf::filter

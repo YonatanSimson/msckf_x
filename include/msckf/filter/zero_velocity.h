@@ -1,6 +1,7 @@
 #pragma once
 
 #include "msckf/filter/filter_state.h"
+#include "msckf/filter/hard_hit.h"
 #include "msckf/init/dynamic_init.h"
 #include "msckf/init/static_init.h"
 
@@ -30,11 +31,10 @@ struct ZeroVelocityOptions {
   /// the images stand still.
   double max_acc_std = DynamicInitConfig{}.still_max_acc_std;
   double velocity_sigma = 0.01;     ///< m/s, per axis: residual motion while the test calls it still
-  /// m/s: a faster state refuses a stop, unless a hit came shortly before. In steady travel past a far scene the IMU
-  /// and the images look the same as at rest. A hard hit clips the accelerometer, and then the speed is what is wrong.
+  /// m/s: a faster state refuses a stop, unless a hard hit made the speed doubtful. In steady travel past a far scene
+  /// the IMU and the images look the same as at rest.
   double max_speed = 0.5;
-  double hit_acc = 60.0;     ///< m/s^2: a reading this strong is a hit. Landings reach 80 to 157 per axis on UZH-FPV
-  double hit_memory = 10.0;  ///< s that a hit excuses a fast state
+  HardHitOptions hard_hit;  ///< when that is
 };
 
 /// Decides whether the device stands still, from the images and IMU samples of the last window.

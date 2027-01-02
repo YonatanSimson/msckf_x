@@ -1,7 +1,8 @@
 // Runs the MSCKF on simulated scenarios, Monte Carlo over IMU noise, pixel
 // noise and the initial error (plan, Stage 3 metrics: consistency, calibration
-// convergence). Every run shares the trajectory (scenario seed 1); run r uses
-// noise seed r, from --first-run (default 1) on, so that parts of a set can run at the same time.
+// convergence). Every run shares the trajectory (scenario seed 1), or with
+// --vary-path run r drives that of seed r. Run r uses noise seed r, from --first-run
+// (default 1) on, so that parts of a set can run at the same time.
 //
 //   msckf_sim_eval [--scenario handheld|cart|fast_rotation|car|survey] [--runs N] [--first-run R] [--duration S]
 //                  [--no-fej] [--no-extrinsic] [--no-time-offset] [--clones N]
@@ -12,7 +13,7 @@
 //                  [--settled-travel M] [--image-center-sigma PX] [--pixel-walk PX] [--zupt-shake PX]
 //                  [--min-parallax DEG] [--init-scale K]
 //                  [--depth-stats] [--oracle-jacobians] [--oracle-selection] [--filter-noise-scale K]
-//                  [--no-perturb] [--static-start | --estimated-start] [--start-time S] --out DIR
+//                  [--no-perturb] [--static-start | --estimated-start] [--start-time S] [--vary-path] --out DIR
 //
 // --static-start: start from static initialization, not from the truth with drawn errors. Needs a scenario at rest in
 // its first second (cart, survey). --estimated-start: msckf_run's initialization, which finds out by itself whether the
@@ -59,7 +60,7 @@ struct Args {
   double landmark_drift_px = 0.0;  // that the filter expects
   filter::LandmarkSelection selection;
   filter::StraightTravelOptions straight_travel;
-  bool landmark_stats = false, trajectory = false, rear_camera = false;
+  bool landmark_stats = false, trajectory = false, rear_camera = false, vary_path = false;
   int runs = 20, first_run = 1, clones = 11, landmarks = 0;
   double pixel_walk = 0.0;  // tracking drift per image, which the filter does not know of
   double duration = 60.0, pixel_noise = -1.0, min_parallax_deg = filter::UpdateOptions{}.min_parallax_deg;
@@ -150,7 +151,7 @@ int run(const Args& a) {
     if (a.pixel_noise >= 0.0) c.pixel_noise = a.pixel_noise;
     c.pixel_walk = a.pixel_walk;
     options.update.pixel_noise = std::max(c.pixel_noise, 0.1) * a.filter_noise_scale;
-    const Simulator sim(c, makeScenario(scenario, c.duration + 1.0, 1), camera);
+    const Simulator sim(c, makeScenario(scenario, c.duration + 1.0, a.vary_path ? c.seed : 1), camera);
     const SimData data = sim.run();
     options.update.oracle_jacobians = a.oracle_jacobians;
     options.update.oracle_selection = a.oracle_selection;
@@ -252,6 +253,7 @@ int main(int argc, char** argv) {
       else if (arg == "--no-perturb") a.perturb = false;
       else if (arg == "--static-start") a.start = filter::SimStart::kStatic;
       else if (arg == "--estimated-start") a.start = filter::SimStart::kEstimated;
+      else if (arg == "--vary-path") a.vary_path = true;
       else if (arg == "--start-time") a.start_time = std::stod(next());
       else if (arg == "--out") a.out = next();
       else throw std::invalid_argument("unknown argument " + arg);

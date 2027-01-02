@@ -20,7 +20,18 @@ DURATION_S = stage3_motion_states.DURATION_S | stage3_sim_landmarks.DURATION_S
 def drive(scenario: str, number: int, out: Path) -> np.ndarray:
     """t (s), x, y and z (m) of the true path, one column per image."""
     cmd = [tool("msckf_sim_eval"), "--scenario", scenario, "--static-start", "--landmark-density", 0.02]
-    cmd += ["--runs", 1, "--first-run", number, "--duration", DURATION_S[scenario], "--trajectory", "--out", out]
+    cmd += [
+        "--runs",
+        1,
+        "--first-run",
+        number,
+        "--vary-path",
+        "--duration",
+        DURATION_S[scenario],
+        "--trajectory",
+        "--out",
+        out,
+    ]
     run(cmd, out / "run.log")
     rows = read_csv(out / "trajectory.csv")
     return np.array([[float(r[axis]) for r in rows] for axis in ("t", "x", "y", "z")])

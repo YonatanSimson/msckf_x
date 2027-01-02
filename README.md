@@ -26,8 +26,8 @@ Each stage must pass a metric gate, on simulation and on real data, before the n
 - **Handheld motion:** passes. Orientation / position NEES are inside the χ² band in 98 / 99 % of epochs. Final error 2.8 cm.
 - **Fast rotation:** 6.5 cm, but too sure of its position (mean NEES 4.2 instead of 3) and of the camera's position in the
   IMU frame (3.7). This fails the gate.
-- **Survey cart (simulation, reported only):** 0.19 m off (RMSE, 20 runs, worst 0.34 m) after a survey of 20 m x 20 m:
-  485 m in 11 minutes, 150 degree fisheye at 1080p, started at rest. From about 22 s on the filter is too sure of its
+- **Survey cart (simulation, reported only):** 0.24 m off (RMSE, 20 runs on 20 paths, worst 0.61 m) after a survey of
+  20 m x 20 m in 11 minutes, 150 degree fisheye at 1080p, started at rest. From about 22 s on the filter is too sure of its
   position.
 
 **Real data (54 recordings of EuRoC, TUM-VI, UZH-FPV and LaMAria):** none lost, with the default setting or without FEJ.

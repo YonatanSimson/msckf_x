@@ -84,6 +84,7 @@ def simulated_truth(rows: Rows) -> Poses:
 
 
 def simulated_run(scenario: str, number: int, cone_deg: float, out: Path) -> Scores:
+    """Each run has a path of its own, where the scenario draws one: all but the figure-8."""
     folder = out / scenario / f"run_{number}"
     folder.mkdir(parents=True, exist_ok=True)
     cmd = [tool("msckf_sim_eval"), "--scenario", scenario, *SIMULATED[scenario], *DEFAULT_FILTER, "--trajectory"]
@@ -94,6 +95,7 @@ def simulated_run(scenario: str, number: int, cone_deg: float, out: Path) -> Sco
         1,
         "--first-run",
         number,
+        "--vary-path",
         "--duration",
         DURATION_S.get(scenario, 60.0),
         "--out",

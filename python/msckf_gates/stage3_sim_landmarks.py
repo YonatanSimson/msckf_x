@@ -18,7 +18,9 @@ from pathlib import Path
 
 import numpy as np
 
-from msckf_gates.common import DEFAULT_FILTER, TRAVEL_CONE_DEG, gate_out, nees_band, read_csv, run, tool
+from msckf_gates.common import DEFAULT_FILTER, TRAVEL_CONE_DEG, fnum, gate_out, nees_band, read_csv, run, tool
+from msckf_gates.motion_states import STRAIGHT_MPS, STRAIGHT_RPS, STRAIGHT_WINDOW_S, rates, stays
+from msckf_gates.stage3_motion_states import simulated_truth
 from msckf_gates.stage3_sim import DEFAULTS, START, load, overconfident_from
 
 ON_STRAIGHTS = ("--landmark-max-bend", "0.02")  # over a window of 0.5 m: a radius above 3 m
@@ -64,7 +66,8 @@ LENSES: dict[str, tuple[str, ...]] = {
 }
 DURATION_S: dict[str, float] = {"cart": 60.0, "survey": 662.0}  # survey: 21 passes over 20 m x 20 m
 RUNS_PER_PART = {"cart": 5, "survey": 1}
-STRAIGHT_S = (3.0, 19.0)  # after the start: moving, landmarks in the state, no stop yet
+WARM_UP_S = 3.0  # after the start: then there are landmarks in the state
+MIN_STRAIGHT_S = 3.0
 ANGLE_EDGES_DEG = (0, 10, 20, 30, 45, 90)
 
 
@@ -80,7 +83,8 @@ def sim_command(args: argparse.Namespace, setting: str, first: int) -> list[obje
         *DEFAULT_FILTER,
         *SETTINGS[setting],
     ]
-    cmd += ["--runs", runs, "--first-run", first, "--duration", duration, "--landmark-stats"]
+    cmd += ["--runs", runs, "--first-run", first, "--duration", duration]
+    cmd += ["--landmark-stats", "--trajectory", "--vary-path"]
     return [*cmd, *CAMERAS[args.camera], *LENSES[args.lens]]
 
 
@@ -112,31 +116,54 @@ def simulate(args: argparse.Namespace, out: Path) -> dict[str, list[Path]]:
     return {name: folders for name, folders in parts.items() if folders}
 
 
+def first_straight(rows: list[dict[str, str]]) -> tuple[float, float]:
+    """When a run first drives straight on for a while, without turn or stop (rows of trajectory.csv)."""
+    truth = simulated_truth(rows)
+    t = truth.t[truth.t >= truth.t[0] + max(WARM_UP_S, STRAIGHT_WINDOW_S)]
+    turn, speed = rates(truth, t, STRAIGHT_WINDOW_S)
+    for start, end in stays((turn < STRAIGHT_RPS) & (speed > STRAIGHT_MPS)):
+        # The rates are those of the window before: a turn that begins shows in them only later.
+        last = t[end - 1] - (STRAIGHT_WINDOW_S if end < len(t) else 0.0)
+        if last - t[start] >= MIN_STRAIGHT_S:
+            return float(t[start]), float(last)
+    raise ValueError("the run never drives straight")
+
+
+def straights(folders: list[Path]) -> dict[int, tuple[float, float]]:
+    """By run: the time of its first straight, s."""
+    by_run: dict[int, list[dict[str, str]]] = {}
+    for folder in folders:
+        for row in read_csv(folder / "trajectory.csv"):
+            by_run.setdefault(int(row["run"]), []).append(row)
+    return {number: first_straight(rows) for number, rows in by_run.items()}
+
+
 def read_landmarks(folders: list[Path]) -> np.ndarray:
-    """One row per landmark and second: run, time after the run's start, angle, range error, range sigma, NEES."""
+    """One row per landmark and second: run, time, angle, range error, range sigma, NEES."""
     columns = ("run", "t", "angle_deg", "range_error", "range_sigma", "nees")
-    starts: dict[str, float] = {}
-    for row in itertools.chain.from_iterable(read_csv(folder / "epochs.csv") for folder in folders):
-        starts.setdefault(row["run"], float(row["t"]))
-    rows = [
-        [float(r[c]) - (starts[r["run"]] if c == "t" else 0.0) for c in columns]
-        for folder in folders
-        for r in read_csv(folder / "landmarks.csv")
-    ]
+    rows = [[fnum(r[c]) for c in columns] for folder in folders for r in read_csv(folder / "landmarks.csv")]
     return np.array(rows).reshape(-1, len(columns))
 
 
-def on_straight(table: np.ndarray) -> np.ndarray:
-    return table[(table[:, 1] >= STRAIGHT_S[0]) & (table[:, 1] <= STRAIGHT_S[1])]
+def on_straight(runs: np.ndarray, t: np.ndarray, spans: dict[int, tuple[float, float]]) -> np.ndarray:
+    """Which samples, each of a run and a time, lie on the first straight of their run."""
+    start, end = (np.vectorize(lambda r, k=k: spans[int(r)][k], otypes=[float])(runs) for k in (0, 1))
+    return (t >= start) & (t <= end)
+
+
+def straight_landmarks(folders: list[Path]) -> np.ndarray:
+    table = read_landmarks(folders)
+    return table[on_straight(table[:, 0], table[:, 1], straights(folders))]
 
 
 def setting_row(name: str, folders: list[Path], runs: int) -> str:
     col, count = load([folder / "epochs.csv" for folder in folders], runs)
+    spans = straights(folders)
     t = col("t")[0] - col("t")[0, 0]
-    error, nees = col("pos_err_m"), col("nees_pos").mean(axis=0)
-    straight = (t >= STRAIGHT_S[0]) & (t <= STRAIGHT_S[1])
-    held = len(on_straight(read_landmarks(folders))) / (count * (STRAIGHT_S[1] - STRAIGHT_S[0]))
-    onset = overconfident_from(t, nees, nees_band(count, 3)[1])
+    error, nees = col("pos_err_m"), col("nees_pos")
+    straight = on_straight(col("run"), col("t"), spans)
+    held = len(straight_landmarks(folders)) / sum(end - start for start, end in spans.values())
+    onset = overconfident_from(t, nees.mean(axis=0), nees_band(count, 3)[1])
     final = error[:, -1]
     return (
         f"| {name} | {held:.0f} | {np.sqrt(np.mean(final**2)):.2f} | {np.median(final):.2f} | {final.max():.2f} | "
@@ -158,12 +185,13 @@ def angle_rows(table: np.ndarray) -> list[str]:
 
 
 def report(parts: dict[str, list[Path]], runs: int, view: str) -> str:
-    own_errors = angle_rows(on_straight(read_landmarks(parts[DEFAULTS]))) if DEFAULTS in parts else ["not run"]
+    own_errors = angle_rows(straight_landmarks(parts[DEFAULTS])) if DEFAULTS in parts else ["not run"]
     return "\n".join(
         [
             f"# Landmarks in simulation: {view}, {runs} runs",
             "",
-            "NEES: of the position, 3 is right. Held: landmarks in the state on the straight, at a time.",
+            "NEES: of the position, 3 is right. Held: landmarks in the state at a time. Straight: a run's first one, ",
+            "without turns and stops. Each run has its own path.",
             "",
             "| Landmarks | Held | RMSE (m) | Median | Worst | NEES straight | NEES all | Too sure from (s) |",
             "|---|" + "---:|" * 7,

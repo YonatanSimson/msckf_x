@@ -37,11 +37,12 @@ Msckf::Msckf(CameraModelPtr camera, const ImuInitState& init, const Sophus::SO3d
     : camera_(std::move(camera)), options_(options), state_(init, R_IC, p_IC, t_d, options.state, calib_cov),
       stationarity_(options.zero_velocity, pixelsPerRadian(*camera_)), straight_travel_(options.straight_travel),
       settled_(std::isinf(options.settled_velocity_sigma) && options.settled_travel_m <= 0.0),
-      travelled_(init.nav.p_GI), has_travelled_(options.settled_travel_m <= 0.0), last_image_time_(init.t - t_d) {}
+      travelled_(init.nav.p_GI), has_travelled_(options.settled_travel_m <= 0.0), last_image_time_(init.t - t_d),
+      hard_hit_(options.zero_velocity.hard_hit) {}
 
 void Msckf::addImu(const ImuSample& sample) {
   imu_.push_back(sample);
-  if (sample.acc.norm() > options_.zero_velocity.hit_acc) last_hit_time_ = sample.t;
+  hard_hit_.addImu(sample, state_.nav.v_GI);
 }
 
 FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>& observations) {
@@ -62,6 +63,7 @@ FrameResult Msckf::addImage(double t_cam, const std::vector<FeatureObservation>&
     if (stationarity_.imagesRest()) straight_travel_.stop();
   }
   last_image_time_ = t_cam;
+  hard_hit_.addImage(state_.t, state_.nav.v_GI);
   if (!settled_) state_.resetFirstEstimates();
   result.settled = settled_;
   result.straight_travel = straight_travel_.isStraight();
@@ -217,8 +219,8 @@ void Msckf::updateLandmarks(const std::vector<FeatureTrack>& observations, const
 
 // The zero-velocity update to time t, if the device stands still; false when it does not.
 bool Msckf::holdStill(double t) {
-  const bool hit_lately = t - last_hit_time_ <= options_.zero_velocity.hit_memory;
-  if (state_.nav.v_GI.norm() > options_.zero_velocity.max_speed && !hit_lately) return false;
+  const bool too_fast = state_.nav.v_GI.norm() > options_.zero_velocity.max_speed;
+  if (too_fast && !hard_hit_.speedIsDoubtful(t)) return false;
   return t > state_.t && stationarity_.isStationary(imu_, state_.acc_bias) &&
          zeroVelocityUpdate(state_, imu_, t, options_.noise, options_.zero_velocity);
 }

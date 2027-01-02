@@ -37,6 +37,7 @@ add_library(msckf
   src/filter/landmark_selection.cpp
   src/filter/landmark_update.cpp
   src/filter/msckf.cpp
+  src/filter/hard_hit.cpp
   src/filter/straight_travel.cpp
   src/filter/zero_velocity.cpp
   src/filter/sim_run.cpp

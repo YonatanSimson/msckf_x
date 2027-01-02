@@ -120,6 +120,11 @@ def uzh_fpv(dirs: list[Path]) -> list[Sequence]:
     return [replace(s, imu_yaml=UZH_FPV_IMU, noise=noise) for s in converted("uzh", dirs)]
 
 
+def imu_csv(seq: Sequence) -> Path:
+    """The recording's IMU samples, in EuRoC's format."""
+    return Path(seq.cam[seq.cam.index("--euroc") + 1]) / "mav0" / "imu0" / "data.csv"
+
+
 def tracks_csv(seq: Sequence) -> Path:
     """One folder per recording and front end. LaMAria's copies with a rectified IMU share the images, so also the
     tracks, of the originals."""
