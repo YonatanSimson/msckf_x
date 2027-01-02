@@ -1,6 +1,6 @@
 # Progress
 
-Updated 2026-12-31. Details and reasons: [`mono-msckf-plan.md`](mono-msckf-plan.md).
+Updated 2027-01-02. Details and reasons: [`mono-msckf-plan.md`](mono-msckf-plan.md).
 
 **Goal (2026-12-30):** equal or better than OpenVINS, then on to stage 4 (pose graph, loop closure). Beating OpenVIO would
 be nice but is not needed.
@@ -88,8 +88,31 @@ and the KLT is worse (2.17x on TUM-VI with 3 runs lost, 1.40x on UZH-FPV). **Dec
 Ours drifts least and loses most in fast motion. The 0.2 px forward-backward check drops most of them. OKVIS2 finds more
 than half of its lost features again.
 
+**Night walks: a larger patch in noisy dark images (2027-01-02).** 11 px instead of 8, once the median brightness is below 15
+of 255 **and** over half of the points are lost per image (averaged over 20 images). It ends above 30, or below 35 % lost. The
+default of the gates' front end (`NIGHT_PATCH` in `python/msckf_gates/common.py`). ATE [m] / ARE [deg], geometric means of medians:
+
+| Recordings | Runs each | 8 px | Dark alone | Dark and losing points | OpenVIO |
+|---|---:|---:|---:|---:|---:|
+| LaMAria sequence_4_10, 4_11 (night, fisheye) | 3 | 9.87 / 6.37 | 4.00 / 3.68 | **3.95 / 3.43** | 2.17 / 2.00 |
+| EuRoC MH_04, MH_05 | 9 | **0.17** / 1.07 | 0.23 / **0.95** | **0.17** / 1.07 | |
+| TUM-VI room4, slides1, slides2 | 3 | 0.26 / 2.42 | **0.19 / 2.33** | 0.26 / 2.42 | |
+
+- From the study with the tracker inside `msckf_run` (`stage3_refinding`), not committed yet. Dark alone:
+  `--dark-loss-above 0 --dark-loss-below 0`
+- Identical to 8 px on all runs of MH_04, MH_05, R_05, R_09 and R_12
+- The limits were chosen on these recordings, and only two of them are at night
+- Limits for other recordings: `python/image_brightness.py` and `python/dark_loss_share.py`
+
 ## To do
 
+- [x] Larger patch in noisy dark images: the default since 2027-01-02. The night walks' error falls to 0.4x
+  - [x] The full benchmark with it (2027-01-02, one run each): no recording lost. The tracks of 54 of 62 recordings are
+    identical to before. On the other 8 (V2_03, slides1 to 3, R_05, R_07, R_09, R_12), same filter on the old and the new
+    tracks: ATE 1.00x with the defaults (0.95x to 1.06x), 1.04x without FEJ (slides3 1.43x). R_05, R_09 and R_12 were
+    identical in the study above, here their tracks change a little
+  - [ ] EuRoC with the defaults is 3.8 % worse than in the benchmark of 2026-12-31 (MH_02 0.08 to 0.13 m). On MH_02 the
+    tracks are identical, so it is the filter: the motion states. One run each, repeat with varied runs
 - [x] Long-lived landmarks: reviewed, committed (`28a9901`), full benchmark without regressions
 - [x] Tracker or filter: OpenVIO's tracks in our filter. The front end causes most of the gap in the hard Vicon rooms
 - [x] Tracker study on EuRoC

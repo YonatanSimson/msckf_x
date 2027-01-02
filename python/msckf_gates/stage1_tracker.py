@@ -2,7 +2,7 @@
 "Head-to-head against Basalt").
 
 The tracker is the adopted front end, our vendored Basalt flow with Basalt's
-shipped settings and KEEP_FEATURES (msckf_gates.common.FRONT_END_TUMVI / FRONT_END_EUROC);
+shipped settings and KEEP_FEATURES, NIGHT_PATCH (msckf_gates.common.FRONT_END_TUMVI / FRONT_END_EUROC);
 --tracker klt re-runs the original minimal KLT tracker. Runs
 tools/tracker_eval on every evaluation layer and checks, with thresholds
 fixed before the full results were known (the plan's targets, not tuned to

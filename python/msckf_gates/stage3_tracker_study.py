@@ -26,7 +26,7 @@ KLT = ("--tracker", "klt", "--mask-valid")
 NO_WAIT = ("--settled-travel", "0")
 SKIP, BACK = ("--skip-failed-levels",), ("--backward-from-start",)
 PATCH, EPIPOLAR = ("--basalt-type", "patch"), ("--epipolar-px", "1")
-CANDIDATE = tuple(KEEP_FEATURES)  # adopted
+CANDIDATE = tuple(KEEP_FEATURES)  # adopted, then without NIGHT_PATCH
 OURS: dict[str, tuple[str, ...]] = (
     {  # tracker_eval options after Basalt's (basalt_flow_args); the last of a repeated one counts
         REFERENCE: (),

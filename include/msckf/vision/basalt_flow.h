@@ -1,6 +1,7 @@
 #pragma once
 
 #include "msckf/vision/feature_tracker.h"
+#include "msckf/vision/image.h"
 
 #include <memory>
 
@@ -28,7 +29,15 @@ struct BasaltFlowConfig {
   Type type = Type::kFrameToFrame;
   int grid_size = 50;                // detection cell, px
   float max_recovered_dist2 = 0.09f;  // forward-backward, px^2
-  int pattern = 51;                  // 24, 50, 51 or 52 (Basalt's patterns)
+  // 24, 50, 51 or 52 (Basalt's; 51 is 8 x 8 px), or 11 (ours, 11 px wide)
+  int pattern = 51;
+  /// Not in Basalt: the pattern in noisy dark images (kFrameToFrame only), which ask for more pixels. 0: no change.
+  /// Dark alone is not enough: with a part of the image still lit, the points sit there, and the usual pattern is
+  /// better.
+  int dark_pattern = 0;
+  DarknessOptions darkness;        ///< when it is dark; must be set with dark_pattern
+  double dark_loss_above = 0.5;    ///< dark_pattern starts once more than this share of the points is lost per image
+  double dark_loss_below = 0.35;   ///< and ends once less than this is. Both 0: whenever it is dark
   int max_iterations = 5;            // Gauss-Newton iterations per level
   int levels = 3;                    // pyramid levels above full resolution
   // Not in Basalt: drop points outside the camera model's valid region
@@ -49,6 +58,7 @@ struct BasaltFlowConfig {
 
 class BasaltFlowTracker : public FeatureTracker {
  public:
+  /// @throws std::invalid_argument for an unknown pattern, or a dark_pattern with wrong limits or not kFrameToFrame
   explicit BasaltFlowTracker(CameraModelPtr camera, const BasaltFlowConfig& config = {});
   ~BasaltFlowTracker() override;
 
@@ -57,6 +67,9 @@ class BasaltFlowTracker : public FeatureTracker {
   // model cannot unproject its pixel (only without mask_valid_region).
   const std::vector<TrackedFeature>& process(const cv::Mat& image) override;
 
+  /// Whether dark_pattern followed the points into the last image.
+  bool dark() const;
+
   struct Impl;
 
  private:
@@ -64,6 +77,7 @@ class BasaltFlowTracker : public FeatureTracker {
   void dropEpipolarOutliers();
 
   BasaltFlowConfig config_;
+  bool dark_ = false;
   std::unique_ptr<Impl> impl_;
 };
 

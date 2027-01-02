@@ -36,7 +36,8 @@
 // --constant-velocity, --window, --levels, --max-features, --min-distance, --quality, --block-size)
 // or --tracker basalt (our vendored Basalt flow, BasaltFlowTracker, the adopted front end:
 // --basalt-type frame_to_frame|patch, --grid, --fb-dist2, --pattern, --iterations, --levels,
-// --mask-valid, --skip-failed-levels, --backward-from-start, --epipolar-px).
+// --mask-valid, --skip-failed-levels, --backward-from-start, --epipolar-px, and for noisy dark images --dark-pattern,
+// --dark-below, --bright-above, --dark-loss-above, --dark-loss-below).
 //
 // tracks (no ground truth): writes every observation of every track
 // (tracks.csv: frame, t_ns, track, u, v) and the tracker's valid-region mask
@@ -97,7 +98,8 @@ struct Args {
   std::string tracker_type = "klt";  // tracks mode: klt or basalt
   vision::BasaltFlowConfig basalt;   // --basalt-type, --grid, --fb-dist2, --pattern, --iterations, --levels,
                                      // --mask-valid, --skip-failed-levels, --backward-from-start,
-                                     // --epipolar-px
+                                     // --epipolar-px, --dark-pattern, --dark-below, --bright-above,
+                                     // --dark-loss-above, --dark-loss-below
   vision::KltTrackerConfig tracker;  // --fb-px, --ransac-px, --no-ransac, --window, --levels,
                                      // --max-features, --min-distance, --quality
   int max_frames = 0;        // 0: all
@@ -756,6 +758,11 @@ int main(int argc, char** argv) {
       else if (arg == "--grid") a.basalt.grid_size = std::stoi(next());
       else if (arg == "--fb-dist2") a.basalt.max_recovered_dist2 = std::stof(next());
       else if (arg == "--pattern") a.basalt.pattern = std::stoi(next());
+      else if (arg == "--dark-pattern") a.basalt.dark_pattern = std::stoi(next());
+      else if (arg == "--dark-below") a.basalt.darkness.dark_below = std::stod(next());
+      else if (arg == "--bright-above") a.basalt.darkness.bright_above = std::stod(next());
+      else if (arg == "--dark-loss-above") a.basalt.dark_loss_above = std::stod(next());
+      else if (arg == "--dark-loss-below") a.basalt.dark_loss_below = std::stod(next());
       else if (arg == "--iterations") a.basalt.max_iterations = std::stoi(next());
       else if (arg == "--mask-valid") a.basalt.mask_valid_region = true;
       else if (arg == "--epipolar-px") a.basalt.epipolar_threshold_px = std::stod(next());

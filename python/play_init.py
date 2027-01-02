@@ -78,20 +78,22 @@ def main() -> None:
     if args.rerun or not tracks.exists():
         run([tool("tracker_eval"), "tracks", "--euroc", root, "--cam", args.cam, "--camchain", camchain,
              *FRONT_END_TUMVI, "--out", tracks.parent], d / "tracks.log")  # fmt: skip
-    if args.rerun or not (d / "trace.csv").exists():
+    trace = tracks.parent / "trace.csv"
+    if args.rerun or not trace.exists():
         imu_yaml = args.tumvi / "kalibr_results" / "pinhole-equi-512" / "imu-imucalib.yaml"
         run([tool("dynamic_init_eval"), "euroc", "--euroc", root, "--cam", args.cam, "--camchain", camchain,
              "--gt", root / "dso" / "gt_imu.csv", "--tracks", tracks, "--imu-yaml", imu_yaml, "--bias", "zero",
-             *REAL_NOISE, "--windows", "0.5", "--restart", args.restart, "--out", d], d / "init.log")  # fmt: skip
+             *REAL_NOISE, "--windows", "0.5", "--restart", args.restart, "--out", trace.parent],
+            d / "init.log")  # fmt: skip
 
     cam = yaml.safe_load(camchain.read_text())[args.cam]
     fx, fy, cx, cy = cam["intrinsics"]
     K = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=np.float64)
     D = np.array(cam["distortion_coeffs"], dtype=np.float64)
 
-    rows = [r for r in read_csv(d / "trace.csv") if abs(fnum(r["t0"]) - args.t0) < 1e-6]
+    rows = [r for r in read_csv(trace) if abs(fnum(r["t0"]) - args.t0) < 1e-6]
     if not rows:
-        starts = sorted({r["t0"] for r in read_csv(d / "trace.csv")}, key=float)
+        starts = sorted({r["t0"] for r in read_csv(trace)}, key=float)
         raise SystemExit(f"no run starts at --t0 {args.t0:g}; starts: {', '.join(starts)}")
     runs: dict[str, list[dict[str, str]]] = defaultdict(list)
     for r in rows:

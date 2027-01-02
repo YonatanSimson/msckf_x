@@ -36,6 +36,7 @@ Updated as work progresses. Decisions that changed a section below are recorded 
 | 2026-12-31 | later | Decision: the odometry's origin and heading are arbitrary; it is judged by its drift from them only. The true position and heading belong to a multi-map phase, after the pose graph and loop closure of stage 4 | — |
 | 2026-12-31 | 3 | Decision: a benchmark checks that the motion state (still, straight, dynamic) follows the truth (`stage3_state_machine`), in simulation and on every recording. Above 0.5 m/s a stop is accepted only after a recent hit: hard landings corrupt the speed. Resting images rule out straight travel. Clipped accelerometer hits get more IMU noise next | — |
 | 2026-12-31 | 3 | Decision: ignoring the features near the direction of travel on straights stays off by default; `--travel-cone 20` turns it on for carts and cars. On the simulated survey the filter is more honest with it (position NEES 5.8 to 3.9), but walking (TUM-VI slides1) the ATE doubles | — |
+| 2027-01-02 | 3 | Decision: in dark images that lose over half of their points, the tracker uses an 11 px patch instead of 8 (`NIGHT_PATCH`, on by default in the gates). LaMAria's two night walks: 9.87 to 3.95 m. Darkness alone is not enough: MH_04 and MH_05 got a third worse. Full benchmark: ATE 1.00x on the 8 of 62 recordings it touches | — |
 
 ### Handover (2026-12-26)
 

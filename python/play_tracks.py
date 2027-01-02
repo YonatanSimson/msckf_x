@@ -2,7 +2,7 @@
 """Runs a tracker on a recording and plays it back with the tracks.
 
 The tracker is the adopted front end, our vendored Basalt flow with Basalt's
-shipped settings and KEEP_FEATURES (msckf_gates.common.FRONT_END_TUMVI / FRONT_END_EUROC:
+shipped settings and KEEP_FEATURES, NIGHT_PATCH (msckf_gates.common.FRONT_END_TUMVI / FRONT_END_EUROC:
 frame_to_frame, 40 / 50 px grid, 0.2 px forward-backward, valid-region
 mask), unless --tracker klt. Tracks are cached in <out>/<name>/ (--rerun to
 recompute), then drawn on every frame:

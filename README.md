@@ -75,7 +75,8 @@ LaMAria with corrected IMU data. visloc (Basalt in Rust) gives no uncertainty. s
 flights.
 
 - **One setting of ours for all:** 50 landmarks, the candidate tracker, FEJ after 0.5 m of motion. It was chosen partly on
-  EuRoC. It is the default of `msckf_run` and of the gates' front end.
+  EuRoC. It is the default of `msckf_run` and of the gates' front end, which since
+  2027-01-02 also uses a larger patch in noisy dark images.
 - **Weakest:** the fast turns of EuRoC V2_02 and V2_03, where feature tracks break.
 - **Too sure of its heading**, on all four datasets.
 - **Yaw drift grows with lost features:** in 20 s, 0.3 deg when 90 to 95 % survive an image, 0.8 deg at 60 to 80 %.

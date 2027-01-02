@@ -58,6 +58,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -126,6 +127,46 @@ struct Pattern50 {
 
 template <class Scalar>
 const typename Pattern50<Scalar>::Matrix2P Pattern50<Scalar>::pattern2 = 0.75 * Pattern52<Scalar>::pattern2;
+
+// Ours, not Basalt's: a square of any width with its corners cut, 1 px apart and centred on the point. Width 8 has the
+// pixels of Basalt's Pattern51. Positions are doubled here, so that they are whole numbers for even widths too.
+constexpr bool inSquarePattern(int x2, int y2, int width) {
+  return (x2 < 0 ? -x2 : x2) + (y2 < 0 ? -y2 : y2) <= width + 3;
+}
+
+constexpr int squarePatternSize(int width) {
+  int size = 0;
+  for (int y2 = 1 - width; y2 < width; y2 += 2) {
+    for (int x2 = 1 - width; x2 < width; x2 += 2) size += inSquarePattern(x2, y2, width);
+  }
+  return size;
+}
+
+template <class Scalar, int kWidth>
+struct SquarePattern {
+  static constexpr int PATTERN_SIZE = squarePatternSize(kWidth);
+  typedef Eigen::Matrix<Scalar, 2, PATTERN_SIZE> Matrix2P;
+  static const Matrix2P pattern2;
+
+  static Matrix2P make() {
+    Matrix2P out;
+    int i = 0;
+    for (int y2 = 1 - kWidth; y2 < kWidth; y2 += 2) {
+      for (int x2 = 1 - kWidth; x2 < kWidth; x2 += 2) {
+        if (inSquarePattern(x2, y2, kWidth)) out.col(i++) << Scalar(0.5) * x2, Scalar(0.5) * y2;
+      }
+    }
+    return out;
+  }
+};
+
+template <class Scalar, int kWidth>
+const typename SquarePattern<Scalar, kWidth>::Matrix2P SquarePattern<Scalar, kWidth>::pattern2 = make();
+
+static_assert(squarePatternSize(8) == 52 && squarePatternSize(11) == 97);
+
+template <class Scalar>
+using Pattern11 = SquarePattern<Scalar, 11>;
 
 // --------------------------------------------------------------- patch.h ----
 
@@ -486,28 +527,79 @@ class FlowImpl : public FlowImplBase {
   std::map<KeypointId, std::vector<PatchT, Eigen::aligned_allocator<PatchT>>> patches;
 };
 
-std::unique_ptr<FlowImplBase> makeFlow(const BasaltFlowConfig& c) {
-  switch (c.pattern) {
+std::unique_ptr<FlowImplBase> makeFlow(const BasaltFlowConfig& c, int pattern) {
+  switch (pattern) {
+    case 11: return std::make_unique<FlowImpl<float, Pattern11>>(c);
     case 24: return std::make_unique<FlowImpl<float, Pattern24>>(c);
     case 50: return std::make_unique<FlowImpl<float, Pattern50>>(c);
     case 51: return std::make_unique<FlowImpl<float, Pattern51>>(c);
     case 52: return std::make_unique<FlowImpl<float, Pattern52>>(c);
   }
-  throw std::invalid_argument("BasaltFlowTracker: unsupported pattern " + std::to_string(c.pattern));
+  throw std::invalid_argument("BasaltFlowTracker: unsupported pattern " + std::to_string(pattern));
 }
+
+// Tells whether many points are lost from image to image, averaged over up to 20 images, without flicker.
+// The first loss counts fully: a recording that starts at night gets the large patch at once.
+class LossSwitch {
+ public:
+  LossSwitch(double above, double below) : above_(above), below_(below), high_(above == 0.0) {
+    if (above < below) throw std::invalid_argument("BasaltFlowTracker: dark_loss_above is less than dark_loss_below");
+  }
+
+  void follow(size_t lost, size_t had) {
+    if (had == 0 || above_ == 0.0) return;
+    images_ = std::min(images_ + 1, 20);
+    share_ += (static_cast<double>(lost) / static_cast<double>(had) - share_) / images_;
+    if (share_ > above_) high_ = true;
+    if (share_ < below_) high_ = false;
+  }
+
+  bool high() const { return high_; }
+
+ private:
+  double above_, below_;
+  double share_ = 0.0;
+  int images_ = 0;
+  bool high_;
+};
 
 }  // namespace
 
 struct BasaltFlowTracker::Impl {
+  // Ours: the flow for noisy dark images. kFrameToFrame stores nothing per point, so the two flows can take turns.
+  struct Night {
+    std::unique_ptr<FlowImplBase> flow;
+    DarknessSwitch darkness;
+    LossSwitch loss;
+
+    bool active() const { return darkness.dark() && loss.high(); }
+  };
+
+  // The flow for the pair of images that ends with this one.
+  FlowImplBase& flowInto(const cv::Mat& gray) {
+    if (!night) return *flow;
+    night->darkness.follow(medianBrightness(gray));
+    return night->active() ? *night->flow : *flow;
+  }
+
   std::unique_ptr<FlowImplBase> flow;
+  std::optional<Night> night;
   std::unique_ptr<Pyramid> pyramid, old_pyramid;
   std::map<KeypointId, Eigen::AffineCompact2f> transforms;
 };
 
 BasaltFlowTracker::BasaltFlowTracker(CameraModelPtr camera, const BasaltFlowConfig& config)
     : FeatureTracker(std::move(camera), config.border_px), config_(config), impl_(std::make_unique<Impl>()) {
-  impl_->flow = makeFlow(config_);
+  impl_->flow = makeFlow(config_, config_.pattern);
+  if (config_.dark_pattern == 0) return;
+  if (config_.type != BasaltFlowConfig::Type::kFrameToFrame || config_.darkness.dark_below <= 0.0) {
+    throw std::invalid_argument("BasaltFlowTracker: dark_pattern needs kFrameToFrame and dark_below");
+  }
+  impl_->night.emplace(Impl::Night{makeFlow(config_, config_.dark_pattern), DarknessSwitch(config_.darkness),
+                                   LossSwitch(config_.dark_loss_above, config_.dark_loss_below)});
 }
+
+bool BasaltFlowTracker::dark() const { return dark_; }
 
 BasaltFlowTracker::~BasaltFlowTracker() = default;
 
@@ -540,6 +632,8 @@ const std::vector<TrackedFeature>& BasaltFlowTracker::process(const cv::Mat& ima
   if (gray.type() != CV_8UC1 && gray.type() != CV_16UC1) {
     throw std::invalid_argument("BasaltFlowTracker: unsupported image type");
   }
+  FlowImplBase& flow = impl_->flowInto(gray);
+  dark_ = impl_->night && impl_->night->active();
   basalt::ManagedImage<uint16_t> img(gray.cols, gray.rows);
   for (int v = 0; v < gray.rows; ++v) {
     for (int u = 0; u < gray.cols; ++u) {
@@ -557,7 +651,7 @@ const std::vector<TrackedFeature>& BasaltFlowTracker::process(const cv::Mat& ima
 
   // 1-2. Track with the forward-backward check.
   if (impl_->old_pyramid) {
-    FlowStep step = impl_->flow->track(*impl_->old_pyramid, *impl_->pyramid, impl_->transforms);
+    FlowStep step = flow.track(*impl_->old_pyramid, *impl_->pyramid, impl_->transforms);
     for (const auto& [id, why] : step.failed) {
       const DropReason r = why.first == TrackResult::kFailed ? DropReason::kKltFailed : DropReason::kForwardBackward;
       dropped_.push_back({*prev.at(id), r, why.second});
@@ -578,6 +672,7 @@ const std::vector<TrackedFeature>& BasaltFlowTracker::process(const cv::Mat& ima
     }
     impl_->transforms = std::move(step.tracked);
     if (config_.epipolar_threshold_px > 0) dropEpipolarOutliers();
+    if (impl_->night) impl_->night->loss.follow(dropped_.size(), prev.size());
   }
 
   // 3. Detect in empty cells.

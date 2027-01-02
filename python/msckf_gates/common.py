@@ -38,7 +38,7 @@ def large_data_dir():
 # at Basalt 914808d: frame_to_frame, pattern 51, 5 iterations, 3 levels, 0.2 px
 # forward-backward; detection grid 40 px for TUM-VI 512, 50 px otherwise),
 # plus the camera model's valid-region mask so every feature has a bearing.
-# The adopted front end adds KEEP_FEATURES to them.
+# The adopted front end adds KEEP_FEATURES and NIGHT_PATCH to them.
 def basalt_flow_args(grid_px):
     return [
         "--tracker",
@@ -61,8 +61,10 @@ def basalt_flow_args(grid_px):
 
 # On top of Basalt: loses fewer features, drops those off the epipolar geometry (docs/progress.md, tracker options).
 KEEP_FEATURES = ["--skip-failed-levels", "--levels", "4", "--backward-from-start", "--epipolar-px", "1"]
-FRONT_END_TUMVI = basalt_flow_args(40) + KEEP_FEATURES
-FRONT_END_EUROC = basalt_flow_args(50) + KEEP_FEATURES  # also used for TartanAir and KITTI
+# A larger patch in dark images that lose over half of their points each time (docs/progress.md, night).
+NIGHT_PATCH = ["--dark-pattern", "11", "--dark-below", "15", "--bright-above", "30"]
+FRONT_END_TUMVI = basalt_flow_args(40) + KEEP_FEATURES + NIGHT_PATCH
+FRONT_END_EUROC = basalt_flow_args(50) + KEEP_FEATURES + NIGHT_PATCH  # also used for TartanAir and KITTI
 
 
 def options_key(options: Iterable[object]) -> str:
